@@ -1,0 +1,7 @@
+# V1.0 依赖（下限锁定：保证可用；允许向后兼容的升级）
+httpx>=0.27
+tenacity>=8.2
+loguru>=0.7.2
+pydantic>=2.7
+pydantic-settings>=2.3
+pytest>=8.0

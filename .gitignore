@@ -1,0 +1,18 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# ===== 密钥（红线：.env 绝不进 git）=====
+.env
+
+# ===== 可再生产物（日志/报告/缓存，随时可重新生成）=====
+logs/
+artifacts/
+
+# ===== IDE =====
+.vscode/
+.idea/
