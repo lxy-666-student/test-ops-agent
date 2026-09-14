@@ -17,73 +17,84 @@
 | 版本 | 主题 | 状态 | 核心交付物 | 可量化指标 |
 |---|---|---|---|---|
 | V1.0 | 日志分析 CLI | ✅ 已完成 | analyze 命令行工具 | 诊断耗时 ~5s |
-| V2.0 | FastAPI 诊断服务 | ⬜ 待开始 | /diagnose 接口 + 前端 | 接口 P95 响应时间 |
+| V2.0 | FastAPI 诊断服务 | ✅ 已完成 | /diagnose 接口 + 原生前端 | 端到端 ~4.8s |
 | V3.0 | 有行动力的 Agent | ⬜ 待开始 | LangGraph 手写 ReAct + Docker 工具 | 故障自愈成功率 |
 | V4.0 | 长期记忆 RAG | ⬜ 待开始 | pgvector + 案例沉淀 | 相似案例命中率 |
 | V5.0 | 异步调度 | ⬜ 待开始 | Celery + Redis 任务队列 | 并发任务数 |
 
-### V1.0 子任务
+### V2.0 子任务
 
-- [x] 项目骨架 + 工程铁律 + ADR-000/001
-- [x] LLM 客户端（httpx 直连协议 + tenacity 选择性重试）
-- [x] Loguru 日志系统（终端 + 落盘轮转）
-- [x] Pydantic 数据契约（DiagnosisResult Schema）
-- [x] analyze CLI + 一键演示脚本 + 重置脚本
-- [x] 端到端演示验证（真实 LLM 诊断）
+- [x] JUnit XML 解析器 + 单元测试（tests/ 与 fault_injection 分离，全绿信号可信）
+- [x] FastAPI 服务：/diagnose + /health + lifespan 单例 LLM 客户端
+- [x] 请求日志中间件（方法/路径/状态码/耗时）
+- [x] 原生前端 index.html（fetch + FormData，零框架零构建）
+- [x] 一键演示脚本（五幕剧）+ E2E 真实 LLM 诊断验证
+- [x] ADR-002（FastAPI 选型、同步端点、单例客户端、测试分离）
 
-## V1.0 量化指标
+## 量化指标
 
 | 指标 | 基准值（人工，估算） | Agent 实测 | 说明 |
 |---|---|---|---|
-| 单次故障诊断耗时 | 10~15 分钟 | **~5 秒** | 从"拿到报错日志"到"得到结构化诊断" |
+| 单次故障诊断耗时 | 10~15 分钟 | **~5 秒** | V1.0：从"拿到报错日志"到"得到结构化诊断" |
+| 端到端诊断耗时 | 10~15 分钟 | **~4.8 秒** | V2.0：从"上传 JUnit XML"到"拿到 JSON 诊断"（含服务端 LLM 4.73s） |
 | 诊断置信度 | - | 95% | LLM 自评（qwen-plus） |
-| 故障分类准确率 | - | 2/2 | 除零错误 → 代码回归，判定正确 |
+| 故障分类准确率 | - | 3/3 | 除零错误 → 代码回归，判定正确 |
 
 > 注：基准值是对"人工读日志、查文档、定位根因"的保守估算，非严格对照实验。
 > 面试被问到时，如实说明这是模拟场景下的演示指标即可 —— 诚实比夸张更值钱。
 
-## 快速开始（V1.0）
+## 快速开始
+
+### V1.0（命令行）
 
 ```bash
-# 1. 进入项目目录
 cd E:/DevProjects/test-ops-agent
-
-# 2. 创建虚拟环境并安装依赖（国内网络用清华镜像）
 python -m venv .venv
 .venv/Scripts/pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
-
-# 3. 配置 API Key（阿里云百炼 DashScope）
-cp .env.example .env        # 然后编辑 .env，填入 LLM_API_KEY
-
-# 4. 一键演示：跑挂测试 -> 捕获日志 -> LLM 诊断
+cp .env.example .env          # 填入 LLM_API_KEY
 .venv/Scripts/python scripts/run_demo_v1.py
 ```
 
-手动分步执行（等价）：
+### V2.0（Web 服务）
 
 ```bash
-.venv/Scripts/python -m pytest tests/ -v > artifacts/error.log 2>&1   # 预期 1 failed
-.venv/Scripts/python -m src.test_ops_agent.analyze artifacts/error.log
+# 方式 A：一键演示（起服务 → 上传诊断 → 清理）
+.venv/Scripts/python scripts/run_demo_v2.py
+
+# 方式 B：手动启动服务，浏览器体验
+.venv/Scripts/python -m uvicorn src.test_ops_agent.app:app --port 8123
+# 浏览器打开 http://127.0.0.1:8123  （交互式前端 + 自动 API 文档 /docs）
 ```
 
 ## 目录结构
 
 ```
 test-ops-agent/
-├── src/test_ops_agent/     # 核心包
-│   ├── config.py           #   Pydantic Settings：.env 配置管理
-│   ├── models.py           #   数据契约：DiagnosisResult Schema
-│   ├── prompts.py          #   Prompt 模板（当代码管理）
-│   ├── llm.py              #   LLM 客户端：httpx + tenacity 选择性重试
-│   ├── logging_config.py   #   Loguru 统一日志配置
-│   └── analyze.py          #   V1.0 CLI 入口
+├── src/test_ops_agent/         # 核心包
+│   ├── app.py                  #   FastAPI 应用工厂 + lifespan + 请求日志中间件
+│   ├── api/                    #   V2.0 HTTP 接口层
+│   │   ├── routes.py           #     /diagnose /health 路由
+│   │   ├── schemas.py          #     接口数据契约（与领域模型分离）
+│   │   └── parser.py           #     JUnit XML 解析器
+│   ├── static/index.html       #   原生前端（零框架）
+│   ├── config.py               #   Pydantic Settings：.env 配置管理
+│   ├── models.py               #   领域模型：DiagnosisResult
+│   ├── prompts.py              #   Prompt 模板（当代码管理）
+│   ├── llm.py                  #   LLM 客户端：httpx + tenacity 选择性重试
+│   ├── logging_config.py       #   Loguru 统一日志配置
+│   └── analyze.py              #   V1.0 CLI 入口
 ├── scripts/
-│   ├── run_demo_v1.py      #   一键演示
-│   └── clean_v1.py         #   一键重置（只删可再生产物）
-├── tests/test_sample.py    #   示例套件（故意含一个必挂用例）
-├── docs/adr/               #   架构决策记录
+│   ├── run_demo_v1.py          #   V1.0 一键演示
+│   ├── run_demo_v2.py          #   V2.0 一键演示（五幕剧）
+│   └── clean_v1.py             #   一键重置（只删可再生产物）
+├── tests/
+│   ├── test_parser.py          #   单元测试（必须全绿）
+│   ├── fixtures/               #   测试夹具（示例 JUnit XML）
+│   └── fault_injection/        #   故障注入演示套件（故意挂，演示时手动跑）
+├── docs/adr/                   #   架构决策记录
+├── pytest.ini                  #   pytest 配置（norecursedirs 隔离故障注入）
 ├── requirements.txt
-└── .env.example            #   环境变量模板（.env 不进 git）
+└── .env.example                #   环境变量模板（.env 不进 git）
 ```
 
 ## 工程铁律（ADR-000）
@@ -99,6 +110,7 @@ test-ops-agent/
 |---|---|
 | [ADR-000](docs/adr/ADR-000-项目章程与工程基线.md) | 项目章程与工程基线 |
 | [ADR-001](docs/adr/ADR-001-V1.0技术选型.md) | V1.0 选型：httpx/tenacity/Loguru/Pydantic/DashScope |
+| [ADR-002](docs/adr/ADR-002-V2.0技术选型.md) | V2.0 选型：FastAPI/ElementTree/同步端点/单例客户端/测试分离 |
 
 ## 常见问题
 
@@ -109,10 +121,18 @@ test-ops-agent/
 | 报 `未配置 LLM_API_KEY` | .env 没填 key | 复制 .env.example 为 .env 并填入 |
 | 报 401 认证失败 | key 错误/未开通 | 检查百炼控制台 API-KEY，确认模型 qwen-plus 已开通 |
 | 报 429/超时 | 服务端限流/网络抖动 | 已自动指数退避重试，看 logs/ 里的重试日志 |
+| 上传报 400 | 文件不是合法 JUnit XML | 用 `pytest --junitxml=xxx.xml` 生成 |
+| 上传报 413 | 文件超 5MB 上限 | 调 `.env` 的 MAX_UPLOAD_BYTES |
+| 诊断报 502 | LLM 服务不可用 | 检查 key 余额/网络，看服务端 logs/ |
+| 启动报 `python-multipart` 相关错误 | FastAPI 文件上传硬依赖漏装 | `pip install python-multipart` |
+| 端口 8123 被占用 | 别的程序占了 | 换端口：`--port 8124`（演示脚本同步改 PORT 常量） |
+
+## 踩坑实录（V2.0 E2E 发现并修复）
+
+**双写文件导致 XML 损坏**：演示脚本第 1 幕曾把 pytest 的控制台输出和 `--junitxml` 报告重定向到同一个文件——两个写入方互相覆盖，产出损坏的 XML，被 `/diagnose` 的 400 防线拦下。修复：控制台输出改道 `pytest_run.log`，报告文件由 pytest 独占写入。**启示：E2E 测试存在的意义就是抓这种"单元测试永远测不到"的集成问题。**
 
 ## Roadmap
 
-- **V2.0**：FastAPI + JUnit XML 解析 + 原生前端（全栈思维）
 - **V3.0**：LangGraph StateGraph 手写 ReAct 循环 + Docker 工具（AI 应用核心）
 - **V4.0**：pgvector + RAG 记忆 + 自动案例沉淀（架构设计）
 - **V5.0**：Celery + Redis 异步调度 + LangFuse 可观测性（高并发工程化）
