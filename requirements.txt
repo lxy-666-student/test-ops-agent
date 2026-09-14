@@ -5,3 +5,8 @@ loguru>=0.7.2
 pydantic>=2.7
 pydantic-settings>=2.3
 pytest>=8.0
+
+# V2.0 新增：Web 服务
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9   # FastAPI 文件上传（UploadFile）的硬依赖，漏装会报错

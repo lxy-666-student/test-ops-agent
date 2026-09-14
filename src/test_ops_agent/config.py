@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     # 防止撑爆 LLM 上下文窗口（context window）----
     max_log_chars: int = 60_000
 
+    # ---- 接口（V2.0）：文件上传上限，防止异常/恶意文件进入解析 ----
+    max_upload_bytes: int = 5_000_000
+
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",  # 固定读项目根目录的 .env，与启动目录无关
         env_file_encoding="utf-8",

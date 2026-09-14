@@ -1,0 +1,77 @@
+"""FastAPI 应用工厂 + 生命周期管理（V2.0 入口）。
+
+启动：python -m uvicorn src.test_ops_agent.app:app --port 8123
+（必须在项目根目录执行，与 V1 的 -m 约定一致）
+
+两个面试级设计点：
+1. lifespan：LLM 客户端在**启动时创建一次、关停时释放**，所有请求共享。
+   为什么不能每请求新建？httpx.Client 内部维护连接池（TCP 连接复用），
+   每请求新建 = 每次重新握手 + 泄漏风险。启动时创建还有一个好处：
+   Key 没配好会在启动瞬间失败（fail-fast），而不是第一个用户请求时才炸。
+2. 请求日志中间件：每个请求记录 方法/路径/状态码/耗时 ——
+   这就是 V2.0 "可量化指标"的数据来源。
+"""
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
+from loguru import logger
+
+from .api.routes import router
+from .config import get_settings
+from .llm import LLMClient
+from .logging_config import setup_logging
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """应用生命周期：启动时初始化资源，关停时释放。"""
+    settings = get_settings()
+    setup_logging(settings.log_level, settings.log_dir)
+
+    # fail-fast：Key 没配，服务直接拒绝启动，别带着病上线
+    if not settings.llm_api_key:
+        logger.error("未配置 LLM_API_KEY：请检查项目根目录的 .env 文件")
+        raise RuntimeError("LLM_API_KEY 未配置")
+
+    app.state.llm_client = LLMClient(settings)
+    logger.info("LLM 客户端已就绪，模型={}", settings.llm_model)
+    yield
+    app.state.llm_client.close()
+    logger.info("LLM 客户端已关闭")
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="Test Ops Agent",
+        description="测试运维智能体：上传 JUnit XML，AI 诊断失败原因",
+        version="2.0.0",
+        lifespan=lifespan,
+    )
+
+    @app.middleware("http")
+    async def request_log(request: Request, call_next):
+        started = time.perf_counter()
+        response = await call_next(request)
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        logger.info(
+            "{} {} -> {} ({:.0f}ms)",
+            request.method,
+            request.url.path,
+            response.status_code,
+            elapsed_ms,
+        )
+        return response
+
+    # 路由注册顺序有讲究：API 路由在前，静态文件挂在 "/" 兜底
+    app.include_router(router)
+    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
+    return app
+
+
+# 模块级 app 实例：uvicorn 直接指向它（uvicorn src.test_ops_agent.app:app）
+app = create_app()

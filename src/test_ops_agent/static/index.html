@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>测试运维智能体 - 诊断台</title>
+<style>
+  :root { --bg:#0f172a; --card:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --ok:#34d399; --err:#f87171; }
+  body { margin:0; font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif; background:var(--bg); color:var(--text); min-height:100vh; display:flex; align-items:center; justify-content:center; }
+  .card { background:var(--card); border-radius:16px; padding:40px; width:min(640px, 90vw); box-shadow:0 20px 60px rgba(0,0,0,.4); }
+  h1 { margin:0 0 8px; font-size:24px; }
+  .sub { color:var(--muted); margin-bottom:28px; font-size:14px; }
+  #drop { border:2px dashed #475569; border-radius:12px; padding:36px; text-align:center; cursor:pointer; transition:.2s; font-size:15px; }
+  #drop.hover { border-color:var(--accent); background:rgba(56,189,248,.06); }
+  input[type=file] { display:none; }
+  button { margin-top:16px; width:100%; padding:12px; border:0; border-radius:10px; background:var(--accent); color:#0f172a; font-size:16px; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  #status { margin-top:20px; font-size:14px; color:var(--muted); }
+  .result { margin-top:20px; background:#0b1220; border-radius:12px; padding:20px; }
+  .badge { display:inline-block; padding:4px 12px; border-radius:999px; font-size:13px; font-weight:600; margin-bottom:12px; }
+  .badge.ok { background:rgba(52,211,153,.15); color:var(--ok); }
+  .badge.err { background:rgba(248,113,113,.15); color:var(--err); }
+  .row { margin:8px 0; font-size:15px; line-height:1.6; }
+  .row b { color:var(--muted); font-weight:500; }
+  ol { margin:8px 0; padding-left:22px; }
+  li { margin:4px 0; line-height:1.6; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>🧪 测试运维智能体</h1>
+  <div class="sub">上传 pytest 的 JUnit XML 报告，AI 自动诊断失败原因</div>
+  <div id="drop">点击选择或拖入 <b>pytest.xml</b>（JUnit XML 格式）</div>
+  <input type="file" id="file" accept=".xml">
+  <button id="btn">开始诊断</button>
+  <div id="status"></div>
+  <div id="result"></div>
+</div>
+<script>
+const drop = document.getElementById('drop');
+const fileInput = document.getElementById('file');
+const btn = document.getElementById('btn');
+const statusEl = document.getElementById('status');
+const resultEl = document.getElementById('result');
+
+drop.onclick = () => fileInput.click();
+drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('hover'); };
+drop.ondragleave = () => drop.classList.remove('hover');
+drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('hover'); fileInput.files = e.dataTransfer.files; showName(); };
+fileInput.onchange = showName;
+function showName() { if (fileInput.files[0]) { drop.textContent = '已选择: ' + fileInput.files[0].name; } }
+
+btn.onclick = async () => {
+  const f = fileInput.files[0];
+  if (!f) { statusEl.textContent = '⚠️ 请先选择一个 XML 文件'; return; }
+  btn.disabled = true;
+  statusEl.textContent = '⏳ 诊断中，正在调用大模型...';
+  resultEl.innerHTML = '';
+  const fd = new FormData();
+  fd.append('file', f);
+  try {
+    const resp = await fetch('/diagnose', { method: 'POST', body: fd });
+    const data = await resp.json();
+    if (!resp.ok) { throw new Error(data.detail || ('HTTP ' + resp.status)); }
+    statusEl.textContent = '';
+    const d = data.diagnosis;
+    if (!d) {
+      resultEl.innerHTML = '<div class="result"><div class="badge ok">全部通过</div><div class="row">' + data.message + '</div></div>';
+      return;
+    }
+    const rows = [
+      ['故障类别', d.category], ['失败用例数', data.failed_case_count],
+      ['根因', d.root_cause], ['代码位置', d.affected_code_hint || '—'],
+      ['置信度', (d.confidence * 100).toFixed(0) + '%'],
+      ['服务端耗时', data.processing_time_ms + ' ms（模型 ' + data.model + '）']
+    ].map(([k, v]) => '<div class="row"><b>' + k + '：</b>' + v + '</div>').join('');
+    const fixes = d.fix_suggestions.map((s, i) => '<li>' + s + '</li>').join('');
+    resultEl.innerHTML = '<div class="result"><div class="badge ok">诊断完成</div>' + rows + '<div class="row"><b>修复建议：</b></div><ol>' + fixes + '</ol></div>';
+  } catch (err) {
+    statusEl.textContent = '';
+    resultEl.innerHTML = '<div class="result"><div class="badge err">诊断失败</div><div class="row">' + err.message + '</div></div>';
+  } finally {
+    btn.disabled = false;
+  }
+};
+</script>
+</body>
+</html>
