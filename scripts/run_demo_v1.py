@@ -36,7 +36,7 @@ def main() -> int:
     # 二进制模式写入：子进程字节流原样落盘，避免二次编码转换
     with open(error_log, "wb") as f:
         rc1 = subprocess.call(
-            [sys.executable, "-m", "pytest", "tests/", "-v"],
+            [sys.executable, "-m", "pytest", "tests/fault_injection", "-v"],
             cwd=ROOT,
             stdout=f,
             stderr=subprocess.STDOUT,

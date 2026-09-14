@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites>
+  <testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2" time="0.005">
+    <testcase classname="tests.test_calc" name="test_addition" time="0.001" />
+    <testcase classname="tests.test_calc" name="test_divide_by_zero" time="0.003">
+      <failure message="division by zero">Traceback (most recent call last):&#10;  File "tests/test_calc.py", line 12, in test_divide_by_zero&#10;    result = calc.divide(1, 0)&#10;ZeroDivisionError: division by zero</failure>
+    </testcase>
+  </testsuite>
+</testsuites>
