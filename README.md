@@ -1,3 +1,6 @@
+
+![CI](https://github.com/lxy-666-student/test-ops-agent/actions/workflows/ci.yml/badge.svg)
+
 # test-ops-agent（测试运维智能体）
 
 > 自动排查与修复测试故障的 AI Agent —— 从"日志分析脚本"到"企业级异步智能体"的渐进式实战项目。
