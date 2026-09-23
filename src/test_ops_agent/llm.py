@@ -15,9 +15,10 @@ import tenacity
 from loguru import logger
 from pydantic import ValidationError
 
+from .agent.agentaction import AgentAction
 from .config import get_settings
 from .models import DiagnosisResult
-from .prompts import SYSTEM_PROMPT, build_user_prompt
+from .prompts import SYSTEM_PROMPT, build_user_prompt, SYSTEM_AGENT_PROMPT
 
 
 class LLMError(RuntimeError):
@@ -93,6 +94,20 @@ class LLMClient:
         resp.raise_for_status()  # 非 2xx 抛 HTTPStatusError，交给重试策略判断
         return resp.json()["choices"][0]["message"]["content"]
 
+    def agent_thought(self,message:dict)->AgentAction:
+
+        retryer = tenacity.Retrying(
+            retry=tenacity.retry_if_exception(_should_retry),
+            wait=tenacity.wait_exponential(multiplier=1, min=1, max=30),
+            stop=tenacity.stop_after_attempt(self._settings.llm_max_retries),
+            before_sleep=_log_retry_attempt,
+        )
+        try:
+            raw = retryer(self._chat, message)
+        except tenacity.RetryError:
+            raise LLMError(f"LLM 请求在重试 {self._settings.llm_max_retries} 次后仍然失败")
+        return self._parse_thought(raw)
+
     def analyze_log(self, log_content: str) -> DiagnosisResult:
         """分析报错日志，返回通过 Schema 强校验的诊断结果。"""
         logger.info(
@@ -121,6 +136,13 @@ class LLMClient:
                 f"LLM 请求在重试 {self._settings.llm_max_retries} 次后仍然失败"
             ) from None
         return self._parse_response(raw)
+
+    def _parse_thought(self, raw: str) -> AgentAction:
+        try:
+            data = json.loads(_extract_json_object(raw))
+            return AgentAction.model_validate(data)
+        except (json.JSONDecodeError, ValidationError) as exc:
+            raise LLMError("LLM 返回内容无法通过 Schema 校验") from exc
 
     def _parse_response(self, raw: str) -> DiagnosisResult:
         """把 LLM 的自然语言输出校验成 DiagnosisResult，失败即抛错。"""
