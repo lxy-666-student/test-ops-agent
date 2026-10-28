@@ -21,7 +21,7 @@
 |---|---|---|---|---|
 | V1.0 | 日志分析 CLI | ✅ 已完成 | analyze 命令行工具 | 诊断耗时 ~5s |
 | V2.0 | FastAPI 诊断服务 | ✅ 已完成 | /diagnose 接口 + 原生前端 | 端到端 ~4.8s |
-| V3.0 | 有行动力的 Agent | ⬜ 待开始 | LangGraph 手写 ReAct + Docker 工具 | 故障自愈成功率 |
+| V3.0 | 有行动力的 Agent | ✅ 已完成 | 手写 ReAct + LangGraph 重构 + Docker 工具 | MTTR 12.6s |
 | V4.0 | 长期记忆 RAG | ⬜ 待开始 | pgvector + 案例沉淀 | 相似案例命中率 |
 | V5.0 | 异步调度 | ⬜ 待开始 | Celery + Redis 任务队列 | 并发任务数 |
 
@@ -34,6 +34,15 @@
 - [x] 一键演示脚本（五幕剧）+ E2E 真实 LLM 诊断验证
 - [x] ADR-002（FastAPI 选型、同步端点、单例客户端、测试分离）
 
+### V3.0 子任务
+
+- [x] 手写 ReAct 循环（思考-行动-观察）+ Pydantic 动作契约
+- [x] Docker 真工具（restart/logs，单例客户端，异常转文本不抛错）
+- [x] 真实自愈实战：故障注入停掉 MySQL → Agent 亲手救活（docker ps 铁证）
+- [x] LangGraph StateGraph 重构（调度器图化，tools/prompts/契约零改动）
+- [x] 五幕剧演示脚本（docker SDK 编程式故障注入）+ MTTR 指标
+- [x] ADR-003（先手写理解本质，后框架重构的决策记录）
+
 ## 量化指标
 
 | 指标 | 基准值（人工，估算） | Agent 实测 | 说明 |
@@ -42,6 +51,7 @@
 | 端到端诊断耗时 | 10~15 分钟 | **~4.8 秒** | V2.0：从"上传 JUnit XML"到"拿到 JSON 诊断"（含服务端 LLM 4.73s） |
 | 诊断置信度 | - | 95% | LLM 自评（qwen-plus） |
 | 故障分类准确率 | - | 3/3 | 除零错误 → 代码回归，判定正确 |
+| MTTR 故障修复时长 | 10~15 分钟（人工） | **12.6 秒** | V3.0：从故障注入到 Agent 恢复容器（4 轮迭代） |
 
 > 注：基准值是对"人工读日志、查文档、定位根因"的保守估算，非严格对照实验。
 > 面试被问到时，如实说明这是模拟场景下的演示指标即可 —— 诚实比夸张更值钱。
@@ -69,6 +79,14 @@ cp .env.example .env          # 填入 LLM_API_KEY
 # 浏览器打开 http://127.0.0.1:8123  （交互式前端 + 自动 API 文档 /docs）
 ```
 
+### V3.0（自愈 Agent 五幕剧）
+
+```bash
+# 前置：Docker Desktop 运行中，且 mysql:8.0 镜像已拉取（国内需配镜像加速器）
+.venv/Scripts/python scripts/run_demo_v3.py
+# 效果：注入故障（stop mysql）→ Agent 4 轮自愈 → 输出 MTTR 秒数
+```
+
 ## 目录结构
 
 ```
@@ -85,10 +103,16 @@ test-ops-agent/
 │   ├── prompts.py              #   Prompt 模板（当代码管理）
 │   ├── llm.py                  #   LLM 客户端：httpx + tenacity 选择性重试
 │   ├── logging_config.py       #   Loguru 统一日志配置
-│   └── analyze.py              #   V1.0 CLI 入口
+│   ├── analyze.py              #   V1.0 CLI 入口
+│   └── agent/                  #   V3.0 Agent 层
+│       ├── agentaction.py      #     AgentAction 动作契约（Pydantic + Literal）
+│       ├── tools.py            #     Docker 工具（restart/logs/finish + 注册表）
+│       ├── reactloop.py        #     手写 ReAct 循环（V3.1，理解本质用）
+│       └── graph.py            #     LangGraph StateGraph 重构（V3.2，生产形态）
 ├── scripts/
 │   ├── run_demo_v1.py          #   V1.0 一键演示
 │   ├── run_demo_v2.py          #   V2.0 一键演示（五幕剧）
+│   ├── run_demo_v3.py          #   V3.0 五幕剧自愈演示（故障注入 + MTTR）
 │   └── clean_v1.py             #   一键重置（只删可再生产物）
 ├── tests/
 │   ├── test_parser.py          #   单元测试（必须全绿）
@@ -114,6 +138,7 @@ test-ops-agent/
 | [ADR-000](docs/adr/ADR-000-项目章程与工程基线.md) | 项目章程与工程基线 |
 | [ADR-001](docs/adr/ADR-001-V1.0技术选型.md) | V1.0 选型：httpx/tenacity/Loguru/Pydantic/DashScope |
 | [ADR-002](docs/adr/ADR-002-V2.0技术选型.md) | V2.0 选型：FastAPI/ElementTree/同步端点/单例客户端/测试分离 |
+| [ADR-003](docs/adr/ADR-003-V3.0技术选型.md) | V3.0 选型：手写 ReAct 先行、LangGraph 后置重构 |
 
 ## 常见问题
 
@@ -129,6 +154,7 @@ test-ops-agent/
 | 诊断报 502 | LLM 服务不可用 | 检查 key 余额/网络，看服务端 logs/ |
 | 启动报 `python-multipart` 相关错误 | FastAPI 文件上传硬依赖漏装 | `pip install python-multipart` |
 | 端口 8123 被占用 | 别的程序占了 | 换端口：`--port 8124`（演示脚本同步改 PORT 常量） |
+| V3 演示报"端口 3306 被占用" | 本机装有本地 MySQL 服务 | 脚本已映射到宿主 3307，无需处理 |
 
 ## 踩坑实录（V2.0 E2E 发现并修复）
 
@@ -136,6 +162,6 @@ test-ops-agent/
 
 ## Roadmap
 
-- **V3.0**：LangGraph StateGraph 手写 ReAct 循环 + Docker 工具（AI 应用核心）
+- ✅ **V3.0**：手写 ReAct 循环 + LangGraph 重构 + Docker 自愈工具（MTTR 12.6s）
 - **V4.0**：pgvector + RAG 记忆 + 自动案例沉淀（架构设计）
 - **V5.0**：Celery + Redis 异步调度 + LangFuse 可观测性（高并发工程化）

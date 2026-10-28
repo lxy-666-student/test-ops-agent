@@ -1,3 +1,9 @@
+import docker
+
+from docker.errors import NotFound, APIError
+
+_client = docker.from_env()
+
 def restart_container(container_name: str) -> str:
     """重启指定的 Docker 容器。
 
@@ -9,7 +15,15 @@ def restart_container(container_name: str) -> str:
     Returns:
         描述重启结果的字符串，例如 "[模拟] 容器 mysql 已重启，状态: running"。
     """
-    return f"[模拟] 容器 {container_name} 已重启，状态: running"
+    try:
+        container_client = _client.containers.get(container_name)
+        container_client.restart()
+    except NotFound:
+        return f"失败: 容器{container_name}不存在"
+    except APIError as err:
+        return f"失败:{err}"
+
+    return f" 容器 {container_name} 已重启，状态: running"
 
 
 def get_container_logs(container_name: str, tail: int = 50) -> str:
@@ -25,7 +39,18 @@ def get_container_logs(container_name: str, tail: int = 50) -> str:
     Returns:
         包含最近日志内容的字符串，例如 "[模拟] 容器 mysql 最近 50 行日志：一切正常"。
     """
-    return f"[模拟] 容器 {container_name} 最近 {tail} 行日志：一切正常"
+
+    try:
+        container_client = _client.containers.get(container_name)
+        container_logs = container_client.logs(tail=tail)
+    except NotFound:
+        return f"失败: 容器{container_name}不存在"
+    except APIError as err:
+        return f"失败:{err}"
+
+    text = container_logs.decode("utf-8",errors="replace")
+    return text[-2000:]
+
 
 
 def finish() -> str:
