@@ -22,6 +22,13 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 60.0
     llm_max_retries: int = 3
 
+    embedding_model: str = "text-embedding-v3"
+    embedding_dimensions: int = 1024  # ← 这个数字一旦建表就锁死，见下方警告
+    embedding_batch_size: int = 10
+
+    # ---- 向量库（V4.0）：宿主端口 5434，避开本机可能占用的 5432/5433 ----
+    pgvector_dsn: str = "host=127.0.0.1 port=5434 dbname=postgres user=postgres password=test123"
+
     # ---- 日志 ----
     log_level: str = "INFO"
     log_dir: str = "logs"
@@ -38,6 +45,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",  # .env 里多余的变量不报错，向前兼容
     )
+
 
 
 @lru_cache
