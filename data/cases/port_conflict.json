@@ -1,0 +1,8 @@
+{
+  "error_signature": "bind: Only one usage of each socket address is normally permitted，端口被占用",
+  "category": "环境问题",
+  "root_cause": "宿主端口已被本机服务占用，容器端口映射冲突",
+  "solution": "修改容器端口映射（如 3307:3306），或停止占用该端口的本机服务",
+  "outcome": "success",
+  "source": "manual"
+}

@@ -1,0 +1,8 @@
+{
+  "error_signature": "Could not find a version that satisfies the requirement pydantic (from versions: none)",
+  "category": "环境问题",
+  "root_cause": "国内网络无法直连 PyPI 官方源，依赖下载失败",
+  "solution": "改用国内镜像源安装：pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple",
+  "outcome": "success",
+  "source": "manual"
+}

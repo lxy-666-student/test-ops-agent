@@ -22,7 +22,7 @@
 | V1.0 | 日志分析 CLI | ✅ 已完成 | analyze 命令行工具 | 诊断耗时 ~5s |
 | V2.0 | FastAPI 诊断服务 | ✅ 已完成 | /diagnose 接口 + 原生前端 | 端到端 ~4.8s |
 | V3.0 | 有行动力的 Agent | ✅ 已完成 | 手写 ReAct + LangGraph 重构 + Docker 工具 | MTTR 12.6s |
-| V4.0 | 长期记忆 RAG | ⬜ 待开始 | pgvector + 案例沉淀 | 相似案例命中率 |
+| V4.0 | 长期记忆 RAG | 🟡 进行中 | Embedding + pgvector 案例库（U1-U4 已完成） | 检索 top1 相似度 0.832 |
 | V5.0 | 异步调度 | ⬜ 待开始 | Celery + Redis 任务队列 | 并发任务数 |
 
 ### V2.0 子任务
@@ -43,6 +43,15 @@
 - [x] 五幕剧演示脚本（docker SDK 编程式故障注入）+ MTTR 指标
 - [x] ADR-003（先手写理解本质，后框架重构的决策记录）
 
+### V4.0 子任务
+
+- [x] EmbeddingClient：批量分批 + 维度自检 + 选择性重试（text-embedding-v3，1024 维）
+- [x] pgvector 环境 + 案例表（HNSW 索引，余弦距离检索，只召回成功案例）
+- [x] 案例入库管线：Pydantic 校验 → 归一化去重 → 批量向量化 → 单事务入库
+- [x] 幂等验证：连续两次运行 3 入库/2 跳过 → 0 入库/5 跳过；坏文件不影响整批
+- [ ] V4-U5：检索结果注入诊断 Prompt
+- [ ] V4-U6：自愈成功后自动沉淀案例 + 命中率指标
+
 ## 量化指标
 
 | 指标 | 基准值（人工，估算） | Agent 实测 | 说明 |
@@ -52,6 +61,8 @@
 | 诊断置信度 | - | 95% | LLM 自评（qwen-plus） |
 | 故障分类准确率 | - | 3/3 | 除零错误 → 代码回归，判定正确 |
 | MTTR 故障修复时长 | 10~15 分钟（人工） | **12.6 秒** | V3.0：从故障注入到 Agent 恢复容器（4 轮迭代） |
+| 相似案例检索 top1 | - | **0.832** | V4.0：查询"MySQL 被拒绝，容器好像停了"命中"容器停止运行" |
+| 入库幂等性 | - | **100%** | V4.0：重复运行 0 新增、全部跳过 |
 
 > 注：基准值是对"人工读日志、查文档、定位根因"的保守估算，非严格对照实验。
 > 面试被问到时，如实说明这是模拟场景下的演示指标即可 —— 诚实比夸张更值钱。
@@ -87,6 +98,18 @@ cp .env.example .env          # 填入 LLM_API_KEY
 # 效果：注入故障（stop mysql）→ Agent 4 轮自愈 → 输出 MTTR 秒数
 ```
 
+### V4.0（长期记忆）
+
+```bash
+# 前置：Docker 启动 pgvector（宿主端口 5434）
+docker run -d --name pgvector -e POSTGRES_PASSWORD=test123 -p 5434:5432 pgvector/pgvector:pg16
+
+# 相似度实验 / 向量库冒烟 / 案例批量入库（幂等）
+.venv/Scripts/python scripts/embed_demo_v4.py
+.venv/Scripts/python scripts/pgvector_smoke_v4.py
+.venv/Scripts/python scripts/ingest_cases_v4.py
+```
+
 ## 目录结构
 
 ```
@@ -104,15 +127,24 @@ test-ops-agent/
 │   ├── llm.py                  #   LLM 客户端：httpx + tenacity 选择性重试
 │   ├── logging_config.py       #   Loguru 统一日志配置
 │   ├── analyze.py              #   V1.0 CLI 入口
-│   └── agent/                  #   V3.0 Agent 层
-│       ├── agentaction.py      #     AgentAction 动作契约（Pydantic + Literal）
-│       ├── tools.py            #     Docker 工具（restart/logs/finish + 注册表）
-│       ├── reactloop.py        #     手写 ReAct 循环（V3.1，理解本质用）
-│       └── graph.py            #     LangGraph StateGraph 重构（V3.2，生产形态）
+│   ├── agent/                  #   V3.0 Agent 层
+│   │   ├── agentaction.py      #     AgentAction 动作契约（Pydantic + Literal）
+│   │   ├── tools.py            #     Docker 工具（restart/logs/finish + 注册表）
+│   │   ├── reactloop.py        #     手写 ReAct 循环（V3.1，理解本质用）
+│   │   └── graph.py            #     LangGraph StateGraph 重构（V3.2，生产形态）
+│   └── memory/                 #   V4.0 长期记忆层
+│       ├── schemas.py          #     案例数据契约（FailureCaseCreate/Hit）
+│       ├── embedding.py        #     EmbeddingClient（text-embedding-v3）
+│       ├── store.py            #     CaseStore（pgvector 读写 + 余弦距离检索）
+│       └── ingest.py           #     入库管线（校验 → 去重 → 向量化 → 入库）
+├── data/cases/                 #   故障案例源文件（每条一个 JSON）
 ├── scripts/
 │   ├── run_demo_v1.py          #   V1.0 一键演示
 │   ├── run_demo_v2.py          #   V2.0 一键演示（五幕剧）
 │   ├── run_demo_v3.py          #   V3.0 五幕剧自愈演示（故障注入 + MTTR）
+│   ├── embed_demo_v4.py        #   V4.0 相似度矩阵实验
+│   ├── pgvector_smoke_v4.py    #   V4.0 向量库冒烟测试
+│   ├── ingest_cases_v4.py      #   V4.0 案例批量入库（幂等）
 │   └── clean_v1.py             #   一键重置（只删可再生产物）
 ├── tests/
 │   ├── test_parser.py          #   单元测试（必须全绿）
@@ -139,6 +171,7 @@ test-ops-agent/
 | [ADR-001](docs/adr/ADR-001-V1.0技术选型.md) | V1.0 选型：httpx/tenacity/Loguru/Pydantic/DashScope |
 | [ADR-002](docs/adr/ADR-002-V2.0技术选型.md) | V2.0 选型：FastAPI/ElementTree/同步端点/单例客户端/测试分离 |
 | [ADR-003](docs/adr/ADR-003-V3.0技术选型.md) | V3.0 选型：手写 ReAct 先行、LangGraph 后置重构 |
+| [ADR-004](docs/adr/ADR-004-V4.0技术选型.md) | V4.0 选型：Embedding 模型、pgvector、原生 SQL、不切块、精确去重 |
 
 ## 常见问题
 
@@ -155,6 +188,7 @@ test-ops-agent/
 | 启动报 `python-multipart` 相关错误 | FastAPI 文件上传硬依赖漏装 | `pip install python-multipart` |
 | 端口 8123 被占用 | 别的程序占了 | 换端口：`--port 8124`（演示脚本同步改 PORT 常量） |
 | V3 演示报"端口 3306 被占用" | 本机装有本地 MySQL 服务 | 脚本已映射到宿主 3307，无需处理 |
+| V4 报 `ConnectionTimeout` | Docker Desktop 未启动，或 pgvector 容器未运行 | 启动 Docker Desktop 后 `docker start pgvector`；DSN 已设 `connect_timeout=5` 快速失败 |
 
 ## 踩坑实录（V2.0 E2E 发现并修复）
 

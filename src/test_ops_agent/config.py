@@ -27,7 +27,11 @@ class Settings(BaseSettings):
     embedding_batch_size: int = 10
 
     # ---- 向量库（V4.0）：宿主端口 5434，避开本机可能占用的 5432/5433 ----
-    pgvector_dsn: str = "host=127.0.0.1 port=5434 dbname=postgres user=postgres password=test123"
+    # connect_timeout：Docker 没启动时 5 秒内失败，而不是卡住整个脚本
+    pgvector_dsn: str = (
+        "host=127.0.0.1 port=5434 dbname=postgres user=postgres "
+        "password=test123 connect_timeout=5"
+    )
 
     # ---- 日志 ----
     log_level: str = "INFO"

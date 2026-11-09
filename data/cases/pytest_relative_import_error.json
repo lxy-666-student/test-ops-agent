@@ -1,0 +1,8 @@
+{
+  "error_signature": "ImportError: attempted relative import with no known parent package",
+  "category": "配置错误",
+  "root_cause": "直接运行脚本文件导致相对导入失效，模块不属于任何包上下文",
+  "solution": "在项目根目录使用 python -m 包名.模块名 运行，或用 pytest 从项目根目录收集测试",
+  "outcome": "success",
+  "source": "manual"
+}

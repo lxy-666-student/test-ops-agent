@@ -1,0 +1,8 @@
+{
+  "error_signature": "Access denied for user 'root'@'localhost' (using password: YES)",
+  "category": "配置错误",
+  "root_cause": "数据库密码与容器启动时的 MYSQL_ROOT_PASSWORD 不一致",
+  "solution": "核对 .env 中的数据库密码，必要时重建容器并统一密码配置",
+  "outcome": "success",
+  "source": "manual"
+}

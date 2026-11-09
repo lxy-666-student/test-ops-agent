@@ -1,0 +1,8 @@
+{
+  "error_signature": "Connection refused: mysql 容器状态 exited，端口 3306 无法连接",
+  "category": "环境问题",
+  "root_cause": "MySQL 容器停止运行",
+  "solution": "docker start mysql 重启容器，等待日志出现 ready for connections 后再重试连接",
+  "outcome": "success",
+  "source": "manual"
+}

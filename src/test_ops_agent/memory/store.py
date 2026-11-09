@@ -84,36 +84,58 @@ class CaseStore:
         logger.info("数据库表结构初始化完成")
 
     # ---- 写 ----
-    def insert_case(self, case: FailureCaseCreate, embedding: Sequence[float]) -> int:
-        """插入一条案例，返回自增 id。"""
-        self._validate_dimension(embedding)
+    def _insert_row(self, case: FailureCaseCreate, embedding: Sequence[float]) -> int:
+        """插入一行但**不提交事务**，由调用方决定 commit / rollback。"""
         sql = """
             INSERT INTO failure_cases
                 (error_signature, category, root_cause, solution, outcome, source, embedding)
             VALUES (%s, %s, %s, %s, %s, %s, %s::vector)
             RETURNING id
         """
+        with self._conn.cursor() as cur:
+            cur.execute(
+                sql,
+                (
+                    case.error_signature,
+                    case.category,
+                    case.root_cause,
+                    case.solution,
+                    case.outcome,
+                    case.source,
+                    self._to_vector_literal(embedding),
+                ),
+            )
+            return cur.fetchone()["id"]
+
+    def insert_case(self, case: FailureCaseCreate, embedding: Sequence[float]) -> int:
+        """插入一条案例，返回自增 id。"""
+        self._validate_dimension(embedding)
         try:
-            with self._conn.cursor() as cur:
-                cur.execute(
-                    sql,
-                    (
-                        case.error_signature,
-                        case.category,
-                        case.root_cause,
-                        case.solution,
-                        case.outcome,
-                        case.source,
-                        self._to_vector_literal(embedding),
-                    ),
-                )
-                new_id = cur.fetchone()["id"]
+            new_id = self._insert_row(case, embedding)
             self._conn.commit()
         except Exception:
             self._conn.rollback()  # 失败必须回滚，否则连接会卡在异常事务里
             raise
         logger.info("案例已入库: id={} category={}", new_id, case.category)
         return new_id
+
+    def insert_batch(
+        self, cases: list[FailureCaseCreate], embeddings: list[list[float]]
+    ) -> dict[str, int]:
+        """批量插入（单事务：要么全成功，要么全回滚），返回 {error_signature: id}。"""
+        if len(cases) != len(embeddings):
+            raise ValueError(f"案例数 {len(cases)} 与向量数 {len(embeddings)} 不一致")
+        results: dict[str, int] = {}
+        try:
+            for case, embedding in zip(cases, embeddings):
+                self._validate_dimension(embedding)
+                results[case.error_signature] = self._insert_row(case, embedding)
+            self._conn.commit()
+        except Exception:
+            self._conn.rollback()  # 整批回滚：避免出现"一半入库、一半丢失"的脏状态
+            raise
+        logger.info("批量入库成功: {} 条", len(results))
+        return results
 
     # ---- 读 ----
     def search_similar(
@@ -149,3 +171,21 @@ class CaseStore:
         with self._conn.cursor() as cur:
             cur.execute("SELECT count(*) AS n FROM failure_cases")
             return cur.fetchone()["n"]
+
+    def existing_signatures(self) -> set[str]:
+        """返回库里已有案例的归一化 error_signature 集合（去重用）。"""
+        # TODO-1: SELECT error_signature FROM failure_cases
+        # 返回 {self._normalize(row["error_signature"]) for row in rows}
+        with self._conn.cursor() as cur:
+            cur.execute("SELECT error_signature FROM failure_cases")
+            rows = cur.fetchall()
+
+        return {self.normalize_signature(row["error_signature"]) for row in rows}
+
+    @staticmethod
+    def normalize_signature(error_signature: str) -> str:
+        """归一化：去首尾空白 + 合并连续空白（含制表符/换行）+ 转小写。
+
+        公开方法：ingest 模块也要用它做比对，跨模块不该调私有方法。
+        """
+        return " ".join(error_signature.split()).lower()
