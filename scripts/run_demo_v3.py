@@ -24,8 +24,10 @@ from loguru import logger
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.test_ops_agent.agent.graph import build_graph
-from src.test_ops_agent.prompts import SYSTEM_AGENT_PROMPT
+from src.test_ops_agent.agent.graph import build_graph, initial_state
+from src.test_ops_agent.memory.autowrite import CaseWriter
+from src.test_ops_agent.memory.embedding import EmbeddingClient
+from src.test_ops_agent.memory.store import CaseStore
 
 CONTAINER_NAME = "mysql"
 IMAGE = "mysql:8.0"
@@ -103,20 +105,27 @@ def main() -> int:
         logger.info("容器仍在运行，无需诊断")
         return 0
 
-    # 第 3 幕：Agent 接管（计时）
+    # 第 3 幕：Agent 接管（计时）；长期记忆可用时，自愈成功会自动沉淀案例
     logger.info("===== Agent 接管，开始计时 =====")
-    started = time.perf_counter()
-    graph = build_graph()
-    result = graph.invoke(
-        {
-            "messages": [
-                {"role": "system", "content": SYSTEM_AGENT_PROMPT},
-                {"role": "user", "content": PROBLEM},
-            ],
-            "iteration": 0,
-        }
-    )
-    elapsed = time.perf_counter() - started
+    embedder = store = None
+    writer = None
+    try:
+        embedder = EmbeddingClient()
+        store = CaseStore()
+        store.init_schema()
+        writer = CaseWriter(embedder, store)
+    except Exception as exc:  # noqa: BLE001 —— 记忆不可用不影响自愈演示
+        logger.warning("长期记忆不可用，本次演示跳过自动沉淀: {}", exc)
+
+    try:
+        started = time.perf_counter()
+        graph = build_graph(case_writer=writer)
+        result = graph.invoke(initial_state(PROBLEM))
+        elapsed = time.perf_counter() - started
+    finally:
+        for resource in (store, embedder):
+            if resource is not None:
+                resource.close()
 
     # 第 4 幕：验证自愈（铁证）
     if not is_running(docker_client):
@@ -126,7 +135,10 @@ def main() -> int:
     # 第 5 幕：指标
     final = result["messages"][-1]["content"]
     logger.info("===== 自愈成功 =====")
-    print(f"\n[指标] MTTR = {elapsed:.1f}s | 迭代 {result['iteration']} 轮 | 容器状态: running")
+    print(
+        f"\n[指标] MTTR = {elapsed:.1f}s | 迭代 {result['iteration']} 轮 "
+        f"| 容器状态: running | 沉淀: {result.get('persist_result', 'n/a')}"
+    )
     print(f"[结论] {final[:200]}")
     return 0
 

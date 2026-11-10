@@ -1,58 +1,48 @@
+"""手写 ReAct 循环（V3.1，保留作为"理解本质"的教学版本）。
+
+生产路径已迁到 graph.py（LangGraph）；这里只保留最朴素的
+"思考 → 行动 → 观察"循环，方便对照理解框架到底替你做了什么。
+"""
 from loguru import logger
 
-from .tools import ACTION_DICT
-from ..config import  get_settings
+from ..config import get_settings
 from ..llm import LLMClient, LLMError
-from ..prompts import SYSTEM_AGENT_PROMPT
+from ..prompts import build_agent_system_prompt
+from .agentaction import FINISH_ACTION
+from .tools import registry
 
 
-def agent_run(problem: str, max_retries: int = 5):
-    logger.info(f"开始 agent_run，问题: {problem}，最大重试次数: {max_retries}")
-
+def agent_run(problem: str, max_retries: int = 5) -> str:
+    logger.info("开始 agent_run，问题: {}，最大迭代: {}", problem, max_retries)
     messages = [
-        {"role": "system", "content": SYSTEM_AGENT_PROMPT},
-        {"role": "system", "content": problem},
+        {"role": "system", "content": build_agent_system_prompt()},
+        {"role": "user", "content": problem},  # 问题必须是 user，不是 system
     ]
-    settings = get_settings()
 
-    for i in range(max_retries):
-        logger.debug(f"第 {i + 1} 次尝试，当前消息列表: {messages}")
+    with LLMClient(get_settings()) as client:  # 客户端复用，别在循环里反复新建
+        for i in range(max_retries):
+            logger.debug("第 {} 轮，消息数={}", i + 1, len(messages))
 
-        try:
-            with LLMClient(settings) as client:
-                raw = client.agent_thought(messages)
-            logger.debug(f"LLM 原始响应: {raw}")
-        except LLMError as e:
-            logger.exception(f"LLM 调用出错: {e}")
-            error = f"运行报错: {e}"
-            messages.append({
-                "role": "user",
-                "content": f"[系统提示] 你的上次输出无效：{e}，请重新决策"
-            })
-            continue
+            try:
+                action = client.agent_thought(messages)
+            except LLMError as exc:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": f"[系统提示] 你的上次输出无效：{exc}，请重新决策",
+                    }
+                )
+                continue
 
-        action = raw.action
-        logger.info(f"解析到动作: {action}")
+            logger.info("解析到动作: {}", action.action)
+            messages.append({"role": "assistant", "content": action.model_dump_json()})
 
-        if action == "finish":
-            logger.info(f"动作 finish，返回思考结果: {raw.thought}")
-            messages.append({"role": "assistant", "content": raw})
-            return raw.thought
+            if action.action == FINISH_ACTION:
+                return action.action_input.get("root_cause", action.thought)
 
-        fn = ACTION_DICT.get(action)
-        if not fn:
-            logger.warning(f"未知动作 {action}，可选: {list(ACTION_DICT)}")
-            messages.append({
-                "role": "user",
-                "content": f"[系统提示] 未知动作 {action}，可选: {list(ACTION_DICT)}"
-            })
-            continue
+            observation = registry.execute(action.action, action.action_input)
+            logger.info("工具观察: {}", observation)
+            messages.append({"role": "user", "content": f"[工具观察] {observation}"})
 
-        logger.info(f"执行工具: {action}，参数: {raw.action_input}")
-        ob = fn(**raw.action_input)
-        logger.info(f"工具观察结果: {ob}")
-
-        messages.append({"role": "assistant", "content": raw.model_dump_json()})
-        messages.append({"role": "user", "content": f"[工具观察] {ob}"})
-
-    logger.warning(f"达到最大重试次数 {max_retries}，未完成。")
+    logger.warning("达到最大迭代次数 {}，任务未完成", max_retries)
+    return "超过最大迭代次数，任务未完成"

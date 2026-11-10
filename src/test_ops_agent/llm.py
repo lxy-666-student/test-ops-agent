@@ -18,7 +18,7 @@ from pydantic import ValidationError
 from .agent.agentaction import AgentAction
 from .config import get_settings
 from .models import DiagnosisResult
-from .prompts import SYSTEM_PROMPT, build_user_prompt, SYSTEM_AGENT_PROMPT
+from .prompts import SYSTEM_PROMPT, build_user_prompt
 
 
 class LLMError(RuntimeError):

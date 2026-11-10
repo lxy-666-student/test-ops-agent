@@ -22,7 +22,7 @@
 | V1.0 | 日志分析 CLI | ✅ 已完成 | analyze 命令行工具 | 诊断耗时 ~5s |
 | V2.0 | FastAPI 诊断服务 | ✅ 已完成 | /diagnose 接口 + 原生前端 | 端到端 ~4.8s |
 | V3.0 | 有行动力的 Agent | ✅ 已完成 | 手写 ReAct + LangGraph 重构 + Docker 工具 | MTTR 12.6s |
-| V4.0 | 长期记忆 RAG | 🟡 进行中 | Embedding + pgvector 案例库（U1-U4 已完成） | 检索 top1 相似度 0.832 |
+| V4.0 | 长期记忆 RAG | ✅ 已完成 | Embedding + pgvector + 自动沉淀 | Hit@1 90% / MRR 0.95 |
 | V5.0 | 异步调度 | ⬜ 待开始 | Celery + Redis 任务队列 | 并发任务数 |
 
 ### V2.0 子任务
@@ -50,7 +50,7 @@
 - [x] 案例入库管线：Pydantic 校验 → 归一化去重 → 批量向量化 → 单事务入库
 - [x] 幂等验证：连续两次运行 3 入库/2 跳过 → 0 入库/5 跳过；坏文件不影响整批
 - [x] V4-U5：检索结果注入诊断 Prompt（相似度下限过滤 + 记忆不可用时优雅降级）
-- [ ] V4-U6：自愈成功后自动沉淀案例 + 命中率指标
+- [x] V4-U6：自愈成功后自动沉淀（事实核查 + 双去重）+ 工具注册表 + 检索评测
 
 ## 量化指标
 
@@ -64,6 +64,9 @@
 | 相似案例检索 top1 | - | **0.832** | V4.0：查询"MySQL 被拒绝，容器好像停了"命中"容器停止运行" |
 | 入库幂等性 | - | **100%** | V4.0：重复运行 0 新增、全部跳过 |
 | 记忆对诊断的影响 | 通用建议（`systemctl status mysql`） | **环境特定命令**（`docker ps` / `docker start mysql`） | V4.0 对照实验：带记忆的诊断直接命中容器场景 |
+| 检索 Hit@1 / Hit@3 | - | **90% / 100%** | V4.0 评测：10 条人工改写查询 |
+| 检索 MRR | - | **0.950** | 正确答案平均排在很靠前的位置 |
+| 负样本误召回 | 2/2（无阈值） | **0/2**（阈值 0.5） | 相似度下限过滤的实证 |
 
 > 注：基准值是对"人工读日志、查文档、定位根因"的保守估算，非严格对照实验。
 > 面试被问到时，如实说明这是模拟场景下的演示指标即可 —— 诚实比夸张更值钱。
@@ -112,6 +115,9 @@ docker run -d --name pgvector -e POSTGRES_PASSWORD=test123 -p 5434:5432 pgvector
 
 # 对照实验：带记忆 vs 不带记忆的诊断质量
 .venv/Scripts/python scripts/rag_diagnose_v4.py
+
+# 检索评测：Hit@1 / Hit@3 / MRR（含阈值开/关对比）
+.venv/Scripts/python scripts/eval_retrieval_v4.py
 ```
 
 ## 目录结构
@@ -131,16 +137,19 @@ test-ops-agent/
 │   ├── llm.py                  #   LLM 客户端：httpx + tenacity 选择性重试
 │   ├── logging_config.py       #   Loguru 统一日志配置
 │   ├── analyze.py              #   V1.0 CLI 入口
-│   ├── agent/                  #   V3.0 Agent 层
-│   │   ├── agentaction.py      #     AgentAction 动作契约（Pydantic + Literal）
-│   │   ├── tools.py            #     Docker 工具（restart/logs/finish + 注册表）
+│   ├── agent/                  #   V3.0/V4.0 Agent 层
+│   │   ├── agentaction.py      #     AgentAction / FinishPayload 契约
+│   │   ├── tool_registry.py    #     工具注册表（唯一事实来源：prompt/校验/执行）
+│   │   ├── tools.py            #     Docker 工具（restart/logs/status + 验证器）
 │   │   ├── reactloop.py        #     手写 ReAct 循环（V3.1，理解本质用）
-│   │   └── graph.py            #     LangGraph StateGraph 重构（V3.2，生产形态）
+│   │   └── graph.py            #     LangGraph：agent → tools / verify → persist
 │   └── memory/                 #   V4.0 长期记忆层
 │       ├── schemas.py          #     案例数据契约（FailureCaseCreate/Hit）
 │       ├── embedding.py        #     EmbeddingClient（text-embedding-v3）
 │       ├── store.py            #     CaseStore（pgvector 读写 + 余弦距离检索）
-│       └── ingest.py           #     入库管线（校验 → 去重 → 向量化 → 入库）
+│       ├── retriever.py        #     检索 + 格式化 + 优雅降级
+│       ├── ingest.py           #     入库管线（校验 → 去重 → 向量化 → 入库）
+│       └── autowrite.py        #     自动沉淀（精确 + 语义双去重）
 ├── data/cases/                 #   故障案例源文件（每条一个 JSON）
 ├── scripts/
 │   ├── run_demo_v1.py          #   V1.0 一键演示
@@ -149,6 +158,8 @@ test-ops-agent/
 │   ├── embed_demo_v4.py        #   V4.0 相似度矩阵实验
 │   ├── pgvector_smoke_v4.py    #   V4.0 向量库冒烟测试
 │   ├── ingest_cases_v4.py      #   V4.0 案例批量入库（幂等）
+│   ├── rag_diagnose_v4.py      #   V4.0 带记忆/不带记忆对照实验
+│   ├── eval_retrieval_v4.py    #   V4.0 检索评测（Hit@1/Hit@3/MRR）
 │   └── clean_v1.py             #   一键重置（只删可再生产物）
 ├── tests/
 │   ├── test_parser.py          #   单元测试（必须全绿）
@@ -176,6 +187,7 @@ test-ops-agent/
 | [ADR-002](docs/adr/ADR-002-V2.0技术选型.md) | V2.0 选型：FastAPI/ElementTree/同步端点/单例客户端/测试分离 |
 | [ADR-003](docs/adr/ADR-003-V3.0技术选型.md) | V3.0 选型：手写 ReAct 先行、LangGraph 后置重构 |
 | [ADR-004](docs/adr/ADR-004-V4.0技术选型.md) | V4.0 选型：Embedding 模型、pgvector、原生 SQL、不切块、精确去重 |
+| [ADR-005](docs/adr/ADR-005-V4.0自动记忆与工具注册.md) | V4.0-U6：事实核查验证、自动沉淀、工具注册表、评测方法 |
 
 ## 常见问题
 
