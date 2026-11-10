@@ -1,13 +1,15 @@
-"""工具层：Agent 的手和脚（V4.0 起统一注册到 ToolRegistry）。
+"""工具层：Agent 的手和脚（V4.0，原生 Function Calling）。
 
 设计要点：
+- Schema 自动生成：普通工具从类型注解推导，finish 用 Pydantic 模型；
 - Docker 客户端**懒加载**：import 本模块不应要求 Docker 正在运行；
-- 所有工具**不抛异常**，失败返回文本，作为"观察"喂回 Agent；
-- 每个会产生副作用的工具都应配一个验证方式（见 container_is_running）。
+- 所有工具**不抛异常**，失败返回文本，作为 tool 消息喂回模型；
+- 会产生副作用的工具配验证器（container_is_running）。
 """
 import docker
 from docker.errors import APIError, NotFound
 
+from .contracts import FinishPayload
 from .tool_registry import ToolRegistry
 
 registry = ToolRegistry()
@@ -74,6 +76,23 @@ def get_container_status(container_name: str) -> str:
     except APIError as exc:
         return f"失败: {exc}"
     return f"容器 {container_name} 当前状态: {container.status}"
+
+
+@registry.register(
+    name="finish",
+    description="结束任务并提交结构化结论。只有观察到修复成功的证据时 success 才能为 true。",
+    schema_model=FinishPayload,
+)
+def finish(
+    success: bool,
+    root_cause: str = "",
+    solution: str = "",
+    evidence: str = "",
+    category: str = "未知",
+    container_name: str | None = None,
+) -> str:
+    """finish 的"执行"只是形式上的；真正的处理在图的 verify/persist 节点。"""
+    return "任务结束"
 
 
 def container_is_running(container_name: str) -> tuple[bool, str]:

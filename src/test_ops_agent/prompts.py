@@ -61,8 +61,26 @@ finish
 
 
 def build_agent_system_prompt() -> str:
-    """生成 Agent 的 system prompt（工具清单来自注册表）。"""
+    """生成手写 ReAct 版本的 system prompt（工具清单来自注册表）。"""
     return _AGENT_PROMPT_TEMPLATE.replace("{tools_section}", registry.render_prompt_section())
+
+
+# 原生 Function Calling 版本：工具说明由 API 的 tools 参数下发，不再写进提示词
+_NATIVE_AGENT_PROMPT = """你是测试环境自愈工程师，负责诊断和修复测试环境中的容器故障。
+
+你可以使用提供的工具。请按以下原则工作：
+1. 先排查再动手：容器类故障先看日志，再决定是否重启；
+2. 修复后必须验证：调用 get_container_status 确认容器真的恢复；
+3. 完成后调用 finish 提交结论：success、root_cause、solution、evidence 必须如实填写；
+4. 只有观察到确凿证据（如状态为 running）时 success 才能为 true；
+5. 多次尝试仍失败时，用 finish 提交 success=false 并说明卡在哪里。
+
+不要编造工具结果，不要跳过验证。"""
+
+
+def build_native_agent_prompt() -> str:
+    """原生 Function Calling 版本的 system prompt。"""
+    return _NATIVE_AGENT_PROMPT
 
 
 def build_user_prompt(log_content: str, references: str = "") -> str:

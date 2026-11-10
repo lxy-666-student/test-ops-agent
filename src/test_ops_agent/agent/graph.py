@@ -1,14 +1,19 @@
-"""LangGraph 版自愈 Agent（V4.0）：验证 + 自动沉淀。
+"""LangGraph 版自愈 Agent（V4.0）：原生 Function Calling + 验证 + 自动沉淀。
 
-在 V3.2 的"思考-行动-观察"图上新增两个节点，形成完整闭环：
+与 V3 的 JSON 动作协议相比，最大的变化在**协议层**：
+- 工具以 JSON Schema 通过 API 的 `tools` 参数下发；
+- 模型返回标准 `tool_calls`，工具结果用 `role=tool` + `tool_call_id` 回填；
+- 不再解析模型输出的 JSON 字符串，也不再靠提示词约束动作名。
 
-    START → agent ─┬─(finish)→ verify ─┬─(事实核查通过)→ persist → END
-                   │                   └─(核查失败)→ agent（把事实喂回）
-                   ├─(工具)──→ tools ──→ agent
-                   └─(超限)──→ END
+流程图：
 
-设计要点（面试可讲）：
-- finish 不等于成功：Agent 也可能"放弃并 finish"，必须区分；
+    START → agent ─┬─(调用 finish)→ verify ─┬─(事实核查通过)→ persist → END
+                   │                        └─(核查失败)→ agent（把事实喂回）
+                   ├─(调用工具)──→ tools ──→ agent
+                   └─(超限/无工具调用)──→ END
+
+设计要点：
+- finish 不等于成功：模型也可能"放弃并 finish"，必须区分；
 - 验证是代码做的事实核查（查容器真实状态），不是 LLM 自述；
 - 沉淀用依赖注入（CaseWriter 可为 None），没有数据库时图依然能跑。
 """
@@ -21,20 +26,21 @@ from loguru import logger
 from pydantic import ValidationError
 
 from ..config import get_settings
-from ..llm import LLMClient, LLMError, _extract_json_object
+from ..llm import LLMClient, LLMError
 from ..memory.autowrite import CaseWriter
 from ..memory.schemas import FailureCaseCreate
-from ..prompts import build_agent_system_prompt
-from .agentaction import FINISH_ACTION, AgentAction, FinishPayload
+from ..prompts import build_native_agent_prompt
+from .contracts import FinishPayload
 from .tools import container_is_running, registry
 
-MAX_ITERATIONS = 5
+MAX_ITERATIONS = 6
+FINISH = "finish"
 
 _client: LLMClient | None = None
 
 
 def _get_client() -> LLMClient:
-    """懒加载：import 本模块不要求 API Key 已配置（测试/工具脚本更友好）。"""
+    """懒加载：import 本模块不要求 API Key 已配置。"""
     global _client
     if _client is None:
         _client = LLMClient(get_settings())
@@ -42,22 +48,39 @@ def _get_client() -> LLMClient:
 
 
 class AgentState(TypedDict):
-    messages: list
+    messages: list  # OpenAI 消息格式（含 tool_calls / role=tool）
     iteration: int
     verification: NotRequired[dict]
     persist_result: NotRequired[str]
 
 
 # ---------------- 内部工具函数 ----------------
-def _last_action(state: AgentState) -> AgentAction | None:
-    """解析最后一条 assistant 消息；不是结构化决策时返回 None。"""
+def _last_assistant(state: AgentState) -> dict | None:
     last = state["messages"][-1]
-    if last.get("role") != "assistant":
-        return None
+    return last if last.get("role") == "assistant" else None
+
+
+def _tool_calls(message: dict | None) -> list[dict]:
+    return (message or {}).get("tool_calls") or []
+
+
+def _parse_args(call: dict) -> dict:
+    """tool_call.arguments 是 JSON 字符串，解析失败按空参数处理（工具会返回参数错误）。"""
     try:
-        return AgentAction.model_validate(json.loads(_extract_json_object(last["content"])))
-    except (json.JSONDecodeError, ValidationError):
-        return None
+        return json.loads(call["function"].get("arguments") or "{}")
+    except json.JSONDecodeError:
+        return {}
+
+
+def _find_finish_call(messages: list) -> dict | None:
+    """从后往前找最近一次 finish 调用。"""
+    for message in reversed(messages):
+        if message.get("role") != "assistant":
+            continue
+        for call in message.get("tool_calls") or []:
+            if call["function"]["name"] == FINISH:
+                return call
+    return None
 
 
 def _container_name(state: AgentState, payload: FinishPayload) -> str:
@@ -65,109 +88,145 @@ def _container_name(state: AgentState, payload: FinishPayload) -> str:
     if payload.container_name:
         return payload.container_name
     for message in reversed(state["messages"]):
-        if message.get("role") != "assistant":
-            continue
-        try:
-            past = AgentAction.model_validate(
-                json.loads(_extract_json_object(message["content"]))
-            )
-        except (json.JSONDecodeError, ValidationError):
-            continue
-        name = past.action_input.get("container_name")
-        if name:
-            return name
+        for call in message.get("tool_calls") or []:
+            name = _parse_args(call).get("container_name")
+            if name:
+                return name
     return "mysql"
 
 
 # ---------------- 节点 ----------------
 def node_agent(state: AgentState) -> dict:
-    """LLM 决策；finish 时提前校验结构化字段，不合规就喂回重来。"""
+    """一次模型调用，返回 assistant message（可能包含 tool_calls）。"""
     try:
-        action = _get_client().agent_thought(state["messages"])
+        message = _get_client().chat_with_tools(state["messages"], registry.openai_tools())
     except LLMError as exc:
         return {
             "messages": state["messages"]
-            + [{"role": "user", "content": f"[系统提示] 输出无效: {exc}，请重新决策"}],
+            + [{"role": "user", "content": f"[系统提示] 模型调用失败: {exc}"}],
             "iteration": state["iteration"] + 1,
         }
 
-    if action.action == FINISH_ACTION:
-        try:
-            FinishPayload.model_validate(action.action_input)
-        except ValidationError as exc:
-            first = exc.errors()[0]
-            return {
-                "messages": state["messages"]
-                + [
-                    {
-                        "role": "user",
-                        "content": (
-                            f"[系统提示] finish 参数不合规: {first['loc']} {first['msg']}。"
-                            "请补齐 success/root_cause/solution/evidence 后重新提交。"
-                        ),
-                    }
-                ],
-                "iteration": state["iteration"] + 1,
+    # 规范化后回传：去掉 DashScope 附带的 index 等非标准字段
+    clean: dict = {"role": "assistant", "content": message.get("content") or ""}
+    calls = message.get("tool_calls") or []
+    if calls:
+        clean["tool_calls"] = [
+            {
+                "id": call["id"],
+                "type": "function",
+                "function": {
+                    "name": call["function"]["name"],
+                    "arguments": call["function"]["arguments"],
+                },
             }
-
+            for call in calls
+        ]
     return {
-        "messages": state["messages"]
-        + [{"role": "assistant", "content": action.model_dump_json()}],
+        "messages": state["messages"] + [clean],
         "iteration": state["iteration"] + 1,
     }
 
 
 def route_after_agent(state: AgentState) -> str:
-    """先判断 finish（即使刚好到迭代上限，也要给它验证的机会），再判断上限。"""
-    action = _last_action(state)
-    if action is not None and action.action == FINISH_ACTION:
-        return "verify"
-    if state["iteration"] >= MAX_ITERATIONS:
-        return "end"
-    return "tools" if action is not None else "agent"
+    """有 finish → 验证；有其他工具 → 执行；都没有 → 结束。"""
+    message = _last_assistant(state)
+    if message is None:
+        return "agent" if state["iteration"] < MAX_ITERATIONS else "end"
+
+    calls = _tool_calls(message)
+    if any(call["function"]["name"] == FINISH for call in calls):
+        return "verify"  # finish 优先于迭代上限
+    if calls:
+        return "tools" if state["iteration"] < MAX_ITERATIONS else "end"
+    return "end"
 
 
 def node_tools(state: AgentState) -> dict:
-    action = _last_action(state)
-    if action is None:
-        return {"messages": state["messages"] + [{"role": "user", "content": "[系统提示] 无法解析动作"}]}
-    observation = registry.execute(action.action, action.action_input)
-    return {
-        "messages": state["messages"] + [{"role": "user", "content": f"[工具观察] {observation}"}]
-    }
+    """执行工具，并按协议回填 role=tool 消息（每个 tool_call 必须有响应）。"""
+    message = _last_assistant(state)
+    tool_messages = []
+    for call in _tool_calls(message):
+        name = call["function"]["name"]
+        observation = registry.execute(name, _parse_args(call))
+        logger.info("工具 {} 观察: {}", name, observation[:150])
+        tool_messages.append(
+            {"role": "tool", "tool_call_id": call["id"], "content": observation}
+        )
+    return {"messages": state["messages"] + tool_messages}
 
 
 def node_verify(state: AgentState) -> dict:
-    """事实核查：Agent 说成功不算数，代码查到的状态才算数。"""
-    action = _last_action(state)
-    if action is None:
-        return {"verification": {"passed": False, "reason": "unparseable_finish"}}
-    payload = FinishPayload.model_validate(action.action_input)
+    """事实核查：模型说成功不算数，代码查到的状态才算数。"""
+    message = _last_assistant(state)
+    calls = _tool_calls(message)
+    responses = []
+    finish_call = None
+
+    # 同一轮里并行调用的其他工具照常执行，避免协议缺少 tool 响应
+    for call in calls:
+        if call["function"]["name"] == FINISH:
+            finish_call = call
+            continue
+        responses.append(
+            {
+                "role": "tool",
+                "tool_call_id": call["id"],
+                "content": registry.execute(call["function"]["name"], _parse_args(call)),
+            }
+        )
+
+    if finish_call is None:
+        return {"verification": {"passed": False, "reason": "no_finish_call"}}
+
+    try:
+        payload = FinishPayload.model_validate(_parse_args(finish_call))
+    except ValidationError as exc:
+        responses.append(
+            {
+                "role": "tool",
+                "tool_call_id": finish_call["id"],
+                "content": f"参数不合规: {exc.errors()[0]['msg']}，请重新提交 finish",
+            }
+        )
+        return {
+            "messages": state["messages"] + responses,
+            "verification": {"passed": False, "reason": "invalid_finish"},
+            "iteration": state["iteration"] + 1,
+        }
 
     if not payload.success:
-        # Agent 自认失败：不验证、不沉淀
+        # 模型自认失败：不验证、不沉淀
+        responses.append(
+            {"role": "tool", "tool_call_id": finish_call["id"], "content": "已记录失败结论"}
+        )
         return {
+            "messages": state["messages"] + responses,
             "verification": {
                 "passed": False,
                 "reason": "agent_reported_failure",
                 "evidence": payload.evidence,
-            }
+            },
         }
 
     container = _container_name(state, payload)
     passed, evidence = container_is_running(container)
+    responses.append(
+        {
+            "role": "tool",
+            "tool_call_id": finish_call["id"],
+            "content": ("验证通过: " if passed else "验证失败: ") + evidence,
+        }
+    )
     if passed:
-        return {"verification": {"passed": True, "evidence": evidence, "container": container}}
+        return {
+            "messages": state["messages"] + responses,
+            "verification": {"passed": True, "evidence": evidence, "container": container},
+        }
 
-    # 核查失败：把事实作为观察喂回，让 Agent 继续处理
+    # 核查失败：把事实作为 tool 结果喂回，让模型继续处理
     return {
-        "messages": state["messages"]
-        + [
-            {
-                "role": "user",
-                "content": f"[验证失败] {evidence}。success=true 缺少事实依据，请继续处理。",
-            }
-        ],
+        "messages": state["messages"] + responses,
         "verification": {"passed": False, "reason": "fact_check_failed", "evidence": evidence},
         "iteration": state["iteration"] + 1,
     }
@@ -177,7 +236,9 @@ def route_after_verify(state: AgentState) -> str:
     verification = state.get("verification", {})
     if verification.get("passed"):
         return "persist"
-    if verification.get("reason") == "fact_check_failed" and state["iteration"] < MAX_ITERATIONS:
+    if verification.get("reason") in {"fact_check_failed", "invalid_finish"} and (
+        state["iteration"] < MAX_ITERATIONS
+    ):
         return "agent"
     return "end"
 
@@ -188,10 +249,10 @@ def node_persist(state: AgentState, case_writer: CaseWriter | None = None) -> di
         logger.debug("未配置 CaseWriter，跳过自动沉淀")
         return {"persist_result": "disabled"}
 
-    action = _last_action(state)
-    if action is None:
+    finish_call = _find_finish_call(state["messages"])
+    if finish_call is None:
         return {"persist_result": "failed"}
-    payload = FinishPayload.model_validate(action.action_input)
+    payload = FinishPayload.model_validate(_parse_args(finish_call))
 
     problem = state["messages"][1]["content"] if len(state["messages"]) > 1 else ""
     case = FailureCaseCreate(
@@ -233,7 +294,7 @@ def initial_state(problem: str) -> dict:
     """构造初始状态（供脚本/API 调用）。"""
     return {
         "messages": [
-            {"role": "system", "content": build_agent_system_prompt()},
+            {"role": "system", "content": build_native_agent_prompt()},
             {"role": "user", "content": problem},
         ],
         "iteration": 0,

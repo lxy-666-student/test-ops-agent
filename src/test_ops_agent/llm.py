@@ -109,6 +109,48 @@ class LLMClient:
             raise LLMError(f"LLM 请求在重试 {self._settings.llm_max_retries} 次后仍然失败")
         return self._parse_thought(raw)
 
+    def _post_chat(self, payload: dict) -> dict:
+        """发送一次请求，返回原始 assistant message（可能包含 tool_calls）。"""
+        resp = self._http.post("chat/completions", json=payload)
+        resp.raise_for_status()
+        return resp.json()["choices"][0]["message"]
+
+    def chat_with_tools(self, messages: list[dict], tools: list[dict]) -> dict:
+        """原生 Function Calling：工具以 JSON Schema 通过 API 下发。
+
+        返回标准 assistant message：
+          - 要调用工具时：{"role": "assistant", "tool_calls": [{"id","type","function":{name,arguments}}]}
+          - 直接回答时：  {"role": "assistant", "content": "..."}
+        """
+        payload = {
+            "model": self._settings.llm_model,
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": "auto",
+            "temperature": 0.1,
+        }
+        retryer = tenacity.Retrying(
+            retry=tenacity.retry_if_exception(_should_retry),
+            wait=tenacity.wait_exponential(multiplier=1, min=1, max=30),
+            stop=tenacity.stop_after_attempt(self._settings.llm_max_retries),
+            before_sleep=_log_retry_attempt,
+        )
+        try:
+            message = retryer(self._post_chat, payload)
+        except tenacity.RetryError:
+            raise LLMError(
+                f"LLM 请求在重试 {self._settings.llm_max_retries} 次后仍然失败"
+            ) from None
+
+        calls = message.get("tool_calls") or []
+        if calls:
+            logger.info(
+                "模型请求调用 {} 个工具: {}",
+                len(calls),
+                [call["function"]["name"] for call in calls],
+            )
+        return message
+
     def analyze_log(self, log_content: str, references: str = "") -> DiagnosisResult:
         """分析报错日志，返回通过 Schema 强校验的诊断结果。
 

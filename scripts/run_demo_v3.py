@@ -132,14 +132,14 @@ def main() -> int:
         logger.error("Agent 未能恢复容器，自愈失败")
         return 1
 
-    # 第 5 幕：指标
-    final = result["messages"][-1]["content"]
+    # 第 5 幕：指标（原生 Function Calling 下，结论在 finish 的 arguments 里）
+    verification = result.get("verification", {})
     logger.info("===== 自愈成功 =====")
     print(
         f"\n[指标] MTTR = {elapsed:.1f}s | 迭代 {result['iteration']} 轮 "
         f"| 容器状态: running | 沉淀: {result.get('persist_result', 'n/a')}"
     )
-    print(f"[结论] {final[:200]}")
+    print(f"[事实核查] {verification.get('evidence', 'n/a')}")
     return 0
 
 

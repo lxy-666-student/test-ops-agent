@@ -51,6 +51,7 @@
 - [x] 幂等验证：连续两次运行 3 入库/2 跳过 → 0 入库/5 跳过；坏文件不影响整批
 - [x] V4-U5：检索结果注入诊断 Prompt（相似度下限过滤 + 记忆不可用时优雅降级）
 - [x] V4-U6：自愈成功后自动沉淀（事实核查 + 双去重）+ 工具注册表 + 检索评测
+- [x] 工具调用协议升级：提示词 JSON → 原生 Function Calling（JSON Schema 下发）
 
 ## 量化指标
 
@@ -61,6 +62,7 @@
 | 诊断置信度 | - | 95% | LLM 自评（qwen-plus） |
 | 故障分类准确率 | - | 3/3 | 除零错误 → 代码回归，判定正确 |
 | MTTR 故障修复时长 | 10~15 分钟（人工） | **12.6 秒** | V3.0：从故障注入到 Agent 恢复容器（4 轮迭代） |
+| MTTR（原生工具调用） | 10~15 分钟（人工） | **11.9 秒** | V4.0：Function Calling + 验证 + 沉淀（5 轮） |
 | 相似案例检索 top1 | - | **0.832** | V4.0：查询"MySQL 被拒绝，容器好像停了"命中"容器停止运行" |
 | 入库幂等性 | - | **100%** | V4.0：重复运行 0 新增、全部跳过 |
 | 记忆对诊断的影响 | 通用建议（`systemctl status mysql`） | **环境特定命令**（`docker ps` / `docker start mysql`） | V4.0 对照实验：带记忆的诊断直接命中容器场景 |
@@ -138,11 +140,12 @@ test-ops-agent/
 │   ├── logging_config.py       #   Loguru 统一日志配置
 │   ├── analyze.py              #   V1.0 CLI 入口
 │   ├── agent/                  #   V3.0/V4.0 Agent 层
-│   │   ├── agentaction.py      #     AgentAction / FinishPayload 契约
-│   │   ├── tool_registry.py    #     工具注册表（唯一事实来源：prompt/校验/执行）
-│   │   ├── tools.py            #     Docker 工具（restart/logs/status + 验证器）
+│   │   ├── contracts.py        #     FinishPayload（finish 的 JSON Schema）
+│   │   ├── agentaction.py      #     AgentAction（手写 ReAct 教学版契约）
+│   │   ├── tool_registry.py    #     工具注册表：自动生成 Function Schema
+│   │   ├── tools.py            #     Docker 工具（restart/logs/status/finish）
 │   │   ├── reactloop.py        #     手写 ReAct 循环（V3.1，理解本质用）
-│   │   └── graph.py            #     LangGraph：agent → tools / verify → persist
+│   │   └── graph.py            #     原生 Function Calling：agent→tools/verify→persist
 │   └── memory/                 #   V4.0 长期记忆层
 │       ├── schemas.py          #     案例数据契约（FailureCaseCreate/Hit）
 │       ├── embedding.py        #     EmbeddingClient（text-embedding-v3）
@@ -188,6 +191,7 @@ test-ops-agent/
 | [ADR-003](docs/adr/ADR-003-V3.0技术选型.md) | V3.0 选型：手写 ReAct 先行、LangGraph 后置重构 |
 | [ADR-004](docs/adr/ADR-004-V4.0技术选型.md) | V4.0 选型：Embedding 模型、pgvector、原生 SQL、不切块、精确去重 |
 | [ADR-005](docs/adr/ADR-005-V4.0自动记忆与工具注册.md) | V4.0-U6：事实核查验证、自动沉淀、工具注册表、评测方法 |
+| [ADR-006](docs/adr/ADR-006-V4.0原生FunctionCalling.md) | V4.0：工具调用协议从提示词 JSON 升级为原生 Function Calling |
 
 ## 常见问题
 
