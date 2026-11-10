@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     embedding_dimensions: int = 1024  # ← 这个数字一旦建表就锁死，见下方警告
     embedding_batch_size: int = 10
 
+    # ---- 检索（V4.0）：每次诊断注入的参考案例数量 ----
+    retrieval_top_k: int = 3
+    # 相似度下限：低于它视为"没有相关案例"。该值不可跨模型通用，
+    # 需按实测校准（本项目无关句子基线约 0.34，相关案例 0.65+，故取 0.5）。
+    retrieval_min_similarity: float = 0.5
+
     # ---- 向量库（V4.0）：宿主端口 5434，避开本机可能占用的 5432/5433 ----
     # connect_timeout：Docker 没启动时 5 秒内失败，而不是卡住整个脚本
     pgvector_dsn: str = (

@@ -15,8 +15,9 @@ from loguru import logger
 
 from ..config import get_settings
 from ..llm import LLMError
+from ..memory.retriever import CaseRetriever
 from .parser import failures_to_text, parse_failures
-from .schemas import DiagnoseResponse
+from .schemas import DiagnoseResponse, ReferenceItem
 
 router = APIRouter()
 
@@ -57,20 +58,29 @@ def diagnose(
             failures=[],
         )
 
-    # 4. 复用 V1 的 LLMClient（启动时创建的单例，见 app.py lifespan）
+    # 4. 先查长期记忆，再把参考资料交给 LLM（记忆不可用时自动降级为空）
+    failure_text = failures_to_text(failures)
+    retriever = getattr(request.app.state, "retriever", None)
+    hits = retriever.retrieve(failure_text) if retriever is not None else []
+    references = CaseRetriever.format_references(hits)
+
+    # 5. 复用 V1 的 LLMClient（启动时创建的单例，见 app.py lifespan）
     started = time.perf_counter()
     try:
-        diagnosis = request.app.state.llm_client.analyze_log(failures_to_text(failures))
+        diagnosis = request.app.state.llm_client.analyze_log(
+            failure_text, references=references
+        )
     except LLMError as exc:
         logger.error("LLM 诊断失败: {}", exc)
         raise HTTPException(status_code=502, detail=f"LLM 诊断失败: {exc}") from exc
     elapsed_ms = (time.perf_counter() - started) * 1000
 
     logger.info(
-        "诊断完成: {} 个失败用例, 耗时 {:.0f}ms, 类别={}",
+        "诊断完成: {} 个失败用例, 耗时 {:.0f}ms, 类别={}, 参考案例={} 条",
         len(failures),
         elapsed_ms,
         diagnosis.category,
+        len(hits),
     )
     return DiagnoseResponse(
         status="ok",
@@ -79,4 +89,13 @@ def diagnose(
         diagnosis=diagnosis,
         processing_time_ms=round(elapsed_ms, 1),
         model=settings.llm_model,
+        references=[
+            ReferenceItem(
+                error_signature=hit.error_signature,
+                root_cause=hit.root_cause,
+                solution=hit.solution,
+                similarity=hit.similarity,
+            )
+            for hit in hits
+        ],
     )

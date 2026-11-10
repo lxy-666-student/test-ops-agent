@@ -23,6 +23,15 @@ class FailureCase(BaseModel):
     stack_trace: str = Field(default="", description="错误堆栈")
 
 
+class ReferenceItem(BaseModel):
+    """本次诊断参考过的历史案例（供前端展示"记忆命中了什么"）。"""
+
+    error_signature: str
+    root_cause: str
+    solution: str
+    similarity: float = Field(..., ge=-1.0, le=1.0)
+
+
 class DiagnoseResponse(BaseModel):
     """POST /diagnose 的响应结构。"""
 
@@ -37,3 +46,6 @@ class DiagnoseResponse(BaseModel):
         default=None, description="LLM 诊断耗时（毫秒），可观测性指标"
     )
     model: str | None = Field(default=None, description="本次使用的 LLM 模型")
+    references: list[ReferenceItem] = Field(
+        default_factory=list, description="本次诊断参考的历史案例（记忆为空时为空列表）"
+    )

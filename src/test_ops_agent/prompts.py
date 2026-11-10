@@ -3,7 +3,6 @@
 理由：Prompt 也是版本控制的一部分。改了 Prompt 就改了系统行为，
      它必须和代码一起提交、一起 review。
 """
-
 SYSTEM_AGENT_PROMPT = """
 你是测试环境自愈工程师，负责诊断和修复测试环境中的容器故障。
 
@@ -63,6 +62,19 @@ SYSTEM_PROMPT = """
 """
 
 
-def build_user_prompt(log_content: str) -> str:
-    """把报错日志包进用户消息。"""
-    return f"请分析以下 Pytest 报错日志：\n\n```text\n{log_content}\n```"
+def build_user_prompt(log_content: str, references: str = "") -> str:
+    """把报错日志（+ 可选的历史参考资料）包进用户消息。
+
+    注意：这里只负责"拼字符串"，不做检索——prompts 模块不该依赖 memory 模块，
+    否则会形成 llm → prompts → retriever → embedding → llm 的循环导入。
+    """
+    if not references:
+        return f"请分析以下 Pytest 报错日志：\n\n```text\n{log_content}\n```"
+    return (
+        "以下是历史相似故障案例，仅供参考；请结合当前日志证据判断，"
+        "不要直接照搬，也不要编造资料中没有的信息。\n\n"
+        f"{references}\n\n"
+        "---- 当前报错日志 ----\n"
+        f"```text\n{log_content}\n```"
+    )
+

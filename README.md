@@ -49,7 +49,7 @@
 - [x] pgvector 环境 + 案例表（HNSW 索引，余弦距离检索，只召回成功案例）
 - [x] 案例入库管线：Pydantic 校验 → 归一化去重 → 批量向量化 → 单事务入库
 - [x] 幂等验证：连续两次运行 3 入库/2 跳过 → 0 入库/5 跳过；坏文件不影响整批
-- [ ] V4-U5：检索结果注入诊断 Prompt
+- [x] V4-U5：检索结果注入诊断 Prompt（相似度下限过滤 + 记忆不可用时优雅降级）
 - [ ] V4-U6：自愈成功后自动沉淀案例 + 命中率指标
 
 ## 量化指标
@@ -63,6 +63,7 @@
 | MTTR 故障修复时长 | 10~15 分钟（人工） | **12.6 秒** | V3.0：从故障注入到 Agent 恢复容器（4 轮迭代） |
 | 相似案例检索 top1 | - | **0.832** | V4.0：查询"MySQL 被拒绝，容器好像停了"命中"容器停止运行" |
 | 入库幂等性 | - | **100%** | V4.0：重复运行 0 新增、全部跳过 |
+| 记忆对诊断的影响 | 通用建议（`systemctl status mysql`） | **环境特定命令**（`docker ps` / `docker start mysql`） | V4.0 对照实验：带记忆的诊断直接命中容器场景 |
 
 > 注：基准值是对"人工读日志、查文档、定位根因"的保守估算，非严格对照实验。
 > 面试被问到时，如实说明这是模拟场景下的演示指标即可 —— 诚实比夸张更值钱。
@@ -108,6 +109,9 @@ docker run -d --name pgvector -e POSTGRES_PASSWORD=test123 -p 5434:5432 pgvector
 .venv/Scripts/python scripts/embed_demo_v4.py
 .venv/Scripts/python scripts/pgvector_smoke_v4.py
 .venv/Scripts/python scripts/ingest_cases_v4.py
+
+# 对照实验：带记忆 vs 不带记忆的诊断质量
+.venv/Scripts/python scripts/rag_diagnose_v4.py
 ```
 
 ## 目录结构

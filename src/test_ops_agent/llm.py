@@ -85,6 +85,7 @@ class LLMClient:
         注意：请求路径用相对路径 "chat/completions"（不带前导 /），
         与 base_url 的 /compatible-mode/v1 前缀拼接成完整端点。
         """
+
         payload = {
             "model": self._settings.llm_model,
             "messages": messages,
@@ -108,16 +109,21 @@ class LLMClient:
             raise LLMError(f"LLM 请求在重试 {self._settings.llm_max_retries} 次后仍然失败")
         return self._parse_thought(raw)
 
-    def analyze_log(self, log_content: str) -> DiagnosisResult:
-        """分析报错日志，返回通过 Schema 强校验的诊断结果。"""
+    def analyze_log(self, log_content: str, references: str = "") -> DiagnosisResult:
+        """分析报错日志，返回通过 Schema 强校验的诊断结果。
+
+        references: 由 memory 层检索并格式化好的历史案例文本；
+                    默认空字符串，保持 V1/V2 调用方零改动。
+        """
         logger.info(
-            "开始 LLM 诊断，模型={}，日志长度={} 字符",
+            "开始 LLM 诊断，模型={}，日志长度={} 字符，参考资料={} 字",
             self._settings.llm_model,
             len(log_content),
+            len(references),
         )
         messages = [
             {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": build_user_prompt(log_content)},
+            {"role": "user", "content": build_user_prompt(log_content, references)},
         ]
         # 用 Retrying 对象而非装饰器：重试参数来自 .env，
         # 配置"数据化"后一眼能看到 min/max/次数，面试时也好讲

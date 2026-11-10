@@ -23,6 +23,9 @@ from .api.routes import router
 from .config import get_settings
 from .llm import LLMClient
 from .logging_config import setup_logging
+from .memory.embedding import EmbeddingClient
+from .memory.retriever import CaseRetriever
+from .memory.store import CaseStore
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -40,9 +43,39 @@ async def lifespan(app: FastAPI):
 
     app.state.llm_client = LLMClient(settings)
     logger.info("LLM 客户端已就绪，模型={}", settings.llm_model)
+
+    # 长期记忆是"增强项"：初始化失败只降级，不让整个服务起不来
+    app.state.embedder = None
+    app.state.case_store = None
+    app.state.retriever = None
+    try:
+        embedder = EmbeddingClient(settings)
+        store = CaseStore()
+        store.init_schema()  # 幂等：表/索引不存在时自动创建
+        app.state.embedder = embedder
+        app.state.case_store = store
+        app.state.retriever = CaseRetriever(
+            embedder,
+            store,
+            top_k=settings.retrieval_top_k,
+            min_similarity=settings.retrieval_min_similarity,
+        )
+        logger.info(
+            "长期记忆已就绪（top_k={}, 相似度下限={}）",
+            settings.retrieval_top_k,
+            settings.retrieval_min_similarity,
+        )
+    except Exception as exc:  # noqa: BLE001 —— 数据库/网络问题不应阻断诊断服务
+        logger.warning("长期记忆初始化失败，诊断将不带参考资料: {}", exc)
+
     yield
+
     app.state.llm_client.close()
-    logger.info("LLM 客户端已关闭")
+    for attr in ("embedder", "case_store"):  # 逆序释放资源
+        resource = getattr(app.state, attr, None)
+        if resource is not None:
+            resource.close()
+    logger.info("LLM 客户端与记忆资源已关闭")
 
 
 def create_app() -> FastAPI:

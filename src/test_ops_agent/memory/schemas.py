@@ -28,3 +28,4 @@ class FailureCaseHit(FailureCaseCreate):
 
     id: int
     similarity: float = Field(..., ge=-1.0, le=1.0, description="余弦相似度，越接近 1 越相似")
+
