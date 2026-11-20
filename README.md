@@ -23,7 +23,8 @@
 | V2.0 | FastAPI 诊断服务 | ✅ 已完成 | /diagnose 接口 + 原生前端 | 端到端 ~4.8s |
 | V3.0 | 有行动力的 Agent | ✅ 已完成 | 手写 ReAct + LangGraph 重构 + Docker 工具 | MTTR 12.6s |
 | V4.0 | 长期记忆 RAG | ✅ 已完成 | Embedding + pgvector + 自动沉淀 | Hit@1 90% / MRR 0.95 |
-| V5.0 | 异步调度 | ⬜ 待开始 | Celery + Redis 任务队列 | 并发任务数 |
+| V4.5 | 测试平台与修复闭环 | ✅ 已完成 | YAML 用例执行器 + 修复服务 | 修复验证 1/1 |
+| V5.0 | 异步调度 | ⬜ 待开始 | 本地任务管理器（Celery 作为服务端备选） | 并发任务数 |
 
 ### V2.0 子任务
 
@@ -53,6 +54,16 @@
 - [x] V4-U6：自愈成功后自动沉淀（事实核查 + 双去重）+ 工具注册表 + 检索评测
 - [x] 工具调用协议升级：提示词 JSON → 原生 Function Calling（JSON Schema 下发）
 
+### V4.5 子任务
+
+- [x] YAML 接口用例契约（method/url/params/headers/body/expect）
+- [x] 执行器：httpx 请求、异常分类、状态码/JSON 子集/耗时断言
+- [x] 批量执行与 CLI（退出码、失败汇总）
+- [x] 失败分组 + 规则化修复评估（fixable / likely_unfixable / unknown）
+- [x] 修复服务：Agent 修复 → 平台重跑验证 → 仅成功沉淀
+- [x] 五类消息契约（SystemPrompt/UserQuestion/AssistantReply/ToolResult/ErrorFeedback）
+- [x] `/health/db` 依赖探针 + 端到端修复演示
+
 ## 量化指标
 
 | 指标 | 基准值（人工，估算） | Agent 实测 | 说明 |
@@ -69,6 +80,7 @@
 | 检索 Hit@1 / Hit@3 | - | **90% / 100%** | V4.0 评测：10 条人工改写查询 |
 | 检索 MRR | - | **0.950** | 正确答案平均排在很靠前的位置 |
 | 负样本误召回 | 2/2（无阈值） | **0/2**（阈值 0.5） | 相似度下限过滤的实证 |
+| 修复闭环验证 | - | **1/1** | V4.5：MySQL 停止 → Agent 重启 → 重跑 db_health 通过 |
 
 > 注：基准值是对"人工读日志、查文档、定位根因"的保守估算，非严格对照实验。
 > 面试被问到时，如实说明这是模拟场景下的演示指标即可 —— 诚实比夸张更值钱。
@@ -122,6 +134,18 @@ docker run -d --name pgvector -e POSTGRES_PASSWORD=test123 -p 5434:5432 pgvector
 .venv/Scripts/python scripts/eval_retrieval_v4.py
 ```
 
+### V4.5（测试平台与修复闭环）
+
+```bash
+# 前置：FastAPI 服务运行中；MySQL 容器存在（端口 3307）
+.venv/Scripts/python scripts/run_cases_v4.py --file examples/api_cases.yaml
+
+# 修复闭环：停止 MySQL 后运行，Agent 自动修复并重跑验证
+docker stop mysql
+.venv/Scripts/python scripts/run_repair_v4.py --file examples/api_cases.yaml \
+    --env-hint "MySQL 容器名为 mysql，映射到宿主端口 3307"
+```
+
 ## 目录结构
 
 ```
@@ -146,13 +170,24 @@ test-ops-agent/
 │   │   ├── tools.py            #     Docker 工具（restart/logs/status/finish）
 │   │   ├── reactloop.py        #     手写 ReAct 循环（V3.1，理解本质用）
 │   │   └── graph.py            #     原生 Function Calling：agent→tools/verify→persist
-│   └── memory/                 #   V4.0 长期记忆层
+│   ├── memory/                 #   V4.0 长期记忆层
 │       ├── schemas.py          #     案例数据契约（FailureCaseCreate/Hit）
 │       ├── embedding.py        #     EmbeddingClient（text-embedding-v3）
 │       ├── store.py            #     CaseStore（pgvector 读写 + 余弦距离检索）
 │       ├── retriever.py        #     检索 + 格式化 + 优雅降级
 │       ├── ingest.py           #     入库管线（校验 → 去重 → 向量化 → 入库）
 │       └── autowrite.py        #     自动沉淀（精确 + 语义双去重）
+│   └── platform/               #   V4.5 测试平台层
+│       ├── model.py            #     YAML 用例契约
+│       ├── case_loader.py      #     加载 + {{var}} 替换
+│       ├── executor.py         #     HTTP 执行 + 断言
+│       ├── result.py           #     用例结果契约
+│       ├── runner.py           #     批量执行
+│       ├── assessment.py       #     修复评估（纯规则）
+│       ├── repair_models.py    #     修复层契约（五类消息 + 状态机）
+│       ├── message_codec.py    #     领域消息 ↔ OpenAI 协议转换
+│       ├── agent_runner.py     #     平台侧 Agent 运行器
+│       └── repair_service.py   #     分组 → 评估 → 修复 → 重跑验证 → 沉淀
 ├── data/cases/                 #   故障案例源文件（每条一个 JSON）
 ├── scripts/
 │   ├── run_demo_v1.py          #   V1.0 一键演示
@@ -163,6 +198,8 @@ test-ops-agent/
 │   ├── ingest_cases_v4.py      #   V4.0 案例批量入库（幂等）
 │   ├── rag_diagnose_v4.py      #   V4.0 带记忆/不带记忆对照实验
 │   ├── eval_retrieval_v4.py    #   V4.0 检索评测（Hit@1/Hit@3/MRR）
+│   ├── run_cases_v4.py         #   V4.5 执行 YAML 用例
+│   ├── run_repair_v4.py        #   V4.5 修复闭环演示
 │   └── clean_v1.py             #   一键重置（只删可再生产物）
 ├── tests/
 │   ├── test_parser.py          #   单元测试（必须全绿）
@@ -192,6 +229,7 @@ test-ops-agent/
 | [ADR-004](docs/adr/ADR-004-V4.0技术选型.md) | V4.0 选型：Embedding 模型、pgvector、原生 SQL、不切块、精确去重 |
 | [ADR-005](docs/adr/ADR-005-V4.0自动记忆与工具注册.md) | V4.0-U6：事实核查验证、自动沉淀、工具注册表、评测方法 |
 | [ADR-006](docs/adr/ADR-006-V4.0原生FunctionCalling.md) | V4.0：工具调用协议从提示词 JSON 升级为原生 Function Calling |
+| [ADR-007](docs/adr/ADR-007-V4.5测试平台与修复闭环.md) | V4.5：薄平台形态、平台验证、规则化评估、五类消息契约 |
 
 ## 常见问题
 

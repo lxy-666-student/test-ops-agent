@@ -15,6 +15,7 @@ class FinishPayload(BaseModel):
         default="未知", description="故障类别"
     )
     container_name: str | None = Field(default=None, description="涉及的容器名")
+    suggestions: list[str] = Field(default_factory=list, description="后续建议")
 
     @model_validator(mode="after")
     def _require_fields_on_success(self) -> "FinishPayload":

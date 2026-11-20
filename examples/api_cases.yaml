@@ -23,3 +23,14 @@ cases:
       url: "/diagnose"
     expect:
       status: 422
+
+  - id: db_health
+    name: 数据库依赖健康检查
+    request:
+      method: GET
+      url: "/health/db"
+      timeout_s: 3
+    expect:
+      status: 200
+      json:
+        status: "ok"

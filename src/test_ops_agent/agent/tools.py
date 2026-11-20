@@ -90,6 +90,7 @@ def finish(
     evidence: str = "",
     category: str = "未知",
     container_name: str | None = None,
+    suggestions: list[str] | None = None,
 ) -> str:
     """finish 的"执行"只是形式上的；真正的处理在图的 verify/persist 节点。"""
     return "任务结束"

@@ -7,6 +7,7 @@
 - 错误统一走 HTTPException：客户端拿到的始终是 {"detail": "..."} 结构，
   **错误响应也要有契约**。
 """
+import socket
 import time
 import xml.etree.ElementTree as ET
 
@@ -26,6 +27,21 @@ router = APIRouter()
 def health() -> dict:
     """存活探针：演示脚本和运维都用它判断服务是否就绪。"""
     return {"status": "ok", "service": "test-ops-agent", "version": "2.0.0"}
+
+
+@router.get("/health/db")
+def health_db() -> dict:
+    """依赖健康检查：MySQL 容器（宿主机端口可配置）是否可达。
+
+    这是"真实依赖"的探针：MySQL 容器停掉时返回 503，
+    用于验证 Agent 的自动修复闭环。
+    """
+    port = get_settings().db_health_port
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            return {"status": "ok", "dependency": "mysql", "port": port}
+    except OSError as exc:
+        raise HTTPException(status_code=503, detail=f"MySQL 不可达({port}): {exc}") from exc
 
 
 @router.post("/diagnose", response_model=DiagnoseResponse)
