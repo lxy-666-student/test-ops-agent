@@ -1,0 +1,25 @@
+version: 1
+
+environment:
+  base_url: "http://127.0.0.1:8123"
+
+cases:
+  - id: health_check
+    name: 健康检查
+    request:
+      method: get          # 小写也会被规范成 GET
+      url: "/health"
+      timeout_s: 5
+    expect:
+      status: 200
+      json:
+        status: "ok"
+        service: "test-ops-agent"
+
+  - id: diagnose_missing_file
+    name: 诊断接口缺少文件应返回 422
+    request:
+      method: POST
+      url: "/diagnose"
+    expect:
+      status: 422
