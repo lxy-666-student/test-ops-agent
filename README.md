@@ -60,6 +60,7 @@
 - [x] 执行器：httpx 请求、异常分类、状态码/JSON 子集/耗时断言
 - [x] 批量执行与 CLI（退出码、失败汇总）
 - [x] 失败分组 + 规则化修复评估（fixable / likely_unfixable / unknown）
+- [x] 平台修复图（LangGraph：agent → tools / verify → persist）
 - [x] 修复服务：Agent 修复 → 平台重跑验证 → 仅成功沉淀
 - [x] 五类消息契约（SystemPrompt/UserQuestion/AssistantReply/ToolResult/ErrorFeedback）
 - [x] `/health/db` 依赖探针 + 端到端修复演示
@@ -186,8 +187,9 @@ test-ops-agent/
 │       ├── assessment.py       #     修复评估（纯规则）
 │       ├── repair_models.py    #     修复层契约（五类消息 + 状态机）
 │       ├── message_codec.py    #     领域消息 ↔ OpenAI 协议转换
-│       ├── agent_runner.py     #     平台侧 Agent 运行器
-│       └── repair_service.py   #     分组 → 评估 → 修复 → 重跑验证 → 沉淀
+│       ├── agent_runner.py     #     修复提示词构建
+│       ├── repair_graph.py     #     LangGraph：agent → tools / verify → persist
+│       └── repair_service.py   #     分组 → 评估 → 调用修复图
 ├── data/cases/                 #   故障案例源文件（每条一个 JSON）
 ├── scripts/
 │   ├── run_demo_v1.py          #   V1.0 一键演示

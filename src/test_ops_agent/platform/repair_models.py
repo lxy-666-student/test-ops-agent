@@ -88,6 +88,16 @@ class AgentRound(BaseModel):
         return next((m for m in self.messages if isinstance(m, UserQuestion)), None)
 
 
+class GraphRunResult(BaseModel):
+    """一次修复图执行的产物（供 RepairService 组装 RepairResult）。"""
+
+    agent_round: AgentRound
+    status: RepairStatus
+    verification_passed: bool | None = None
+    verification_message: str = ""
+    persist_result: str = ""
+
+
 class FailedCaseDetail(BaseModel):
     """一条失败用例的摘要（发给 UI / 用于分组）。"""
 

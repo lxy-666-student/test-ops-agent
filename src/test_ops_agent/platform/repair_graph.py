@@ -1,0 +1,317 @@
+"""平台修复图：agent → tools / verify → persist。
+
+与 V3 的 agent/graph.py 的区别：
+- 验证不写死容器检查，而是注入 verify_fn（平台重跑用例）；
+- 持久化仍由 persist 节点完成，只有验证通过才进入；
+- 消息用五类类型化契约，便于 UI 展示和复盘。
+
+流程：
+    START → agent ─┬─(finish)→ verify ─┬─(验证通过)→ persist → END
+                   ├─(工具调用)→ tools → agent
+                   └─(超限/无工具调用)→ END
+"""
+import uuid
+from datetime import datetime
+from functools import partial
+from typing import Callable, NotRequired, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from loguru import logger
+from pydantic import ValidationError
+
+from ..agent.contracts import FinishPayload
+from ..agent.tools import registry
+from ..config import get_settings
+from ..llm import LLMClient
+from ..memory.autowrite import CaseWriter
+from ..memory.schemas import FailureCaseCreate
+from .agent_runner import REPAIR_SYSTEM_PROMPT
+from .message_codec import from_openai, to_openai_messages
+from .repair_models import (
+    AgentMessage,
+    AgentRound,
+    AssistantReply,
+    ErrorFeedback,
+    GraphRunResult,
+    RepairOutcome,
+    SystemPrompt,
+    ToolResult,
+    UserQuestion,
+)
+from .result import RunResult
+
+MAX_ITERATIONS = 6
+
+VerifyFn = Callable[[], RunResult]
+
+
+class RepairState(TypedDict):
+    messages: list[AgentMessage]
+    iteration: int
+    case_ids: list[str]
+    error_signature: str
+    verification: NotRequired[dict]
+    persist_result: NotRequired[str]
+
+
+_client: LLMClient | None = None
+
+
+def _get_client() -> LLMClient:
+    global _client
+    if _client is None:
+        _client = LLMClient(get_settings())
+    return _client
+
+
+# ---------------- 节点 ----------------
+def node_agent(state: RepairState, llm_client: LLMClient | None = None) -> dict:
+    client = llm_client or _get_client()
+    try:
+        raw = client.chat_with_tools(
+            to_openai_messages(state["messages"]), registry.openai_tools()
+        )
+    except Exception as exc:  # noqa: BLE001 —— 一轮失败要记录，而不是崩掉整张图
+        logger.exception("Agent 调用失败")
+        return {
+            "messages": state["messages"]
+            + [ErrorFeedback(content=str(exc), source="runtime")],
+            "iteration": state["iteration"] + 1,
+        }
+
+    reply = from_openai(raw)
+    return {
+        "messages": state["messages"] + [reply],
+        "iteration": state["iteration"] + 1,
+    }
+
+
+def route_after_agent(state: RepairState) -> str:
+    last = state["messages"][-1]
+    if not isinstance(last, AssistantReply):
+        return "agent" if state["iteration"] < MAX_ITERATIONS else "end"
+    if any(call.name == "finish" for call in last.tool_calls):
+        return "verify"
+    if last.tool_calls:
+        return "tools" if state["iteration"] < MAX_ITERATIONS else "end"
+    return "end"
+
+
+def node_tools(state: RepairState) -> dict:
+    last = state["messages"][-1]
+    if not isinstance(last, AssistantReply):
+        return {
+            "messages": state["messages"]
+            + [ErrorFeedback(content="无法解析的动作", source="validation")]
+        }
+
+    results = []
+    for call in last.tool_calls:
+        if call.name == "finish":  # finish 由 verify 节点处理
+            continue
+        observation = registry.execute(call.name, call.arguments)
+        logger.info("工具 {} 返回: {}", call.name, observation[:120])
+        results.append(
+            ToolResult(tool_call_id=call.id, name=call.name, content=observation[:2000])
+        )
+    return {"messages": state["messages"] + results}
+
+
+def node_verify(state: RepairState, verify_fn: VerifyFn) -> dict:
+    """解析 finish，并用平台用例重跑做事实核查。"""
+    last = state["messages"][-1]
+    responses = []
+    finish_call = None
+
+    # 同一轮里并行的其他工具照常执行，保证每个 tool_call 都有响应
+    for call in last.tool_calls:
+        if call.name == "finish":
+            finish_call = call
+            continue
+        observation = registry.execute(call.name, call.arguments)
+        responses.append(
+            ToolResult(tool_call_id=call.id, name=call.name, content=observation[:2000])
+        )
+
+    if finish_call is None:
+        return {"verification": {"passed": False, "reason": "no_finish"}}
+
+    try:
+        payload = FinishPayload.model_validate(finish_call.arguments)
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        responses.append(
+            ToolResult(
+                tool_call_id=finish_call.id,
+                name="finish",
+                content=f"参数不合规: {first['loc']} {first['msg']}，请重新提交",
+            )
+        )
+        return {
+            "messages": state["messages"] + responses,
+            "verification": {"passed": False, "reason": "invalid_finish"},
+            "iteration": state["iteration"] + 1,
+        }
+
+    if not payload.success:
+        responses.append(
+            ToolResult(
+                tool_call_id=finish_call.id, name="finish", content="已记录失败结论"
+            )
+        )
+        return {
+            "messages": state["messages"] + responses,
+            "verification": {
+                "passed": False,
+                "reason": "agent_reported_failure",
+                "outcome": payload.model_dump(),
+            },
+        }
+
+    # 平台事实核查：重跑用例
+    result = verify_fn()
+    passed = result.ok
+    responses.append(
+        ToolResult(
+            tool_call_id=finish_call.id,
+            name="finish",
+            content=("验证通过: " if passed else "验证失败: ") + result.summary(),
+        )
+    )
+    if passed:
+        return {
+            "messages": state["messages"] + responses,
+            "verification": {
+                "passed": True,
+                "message": result.summary(),
+                "outcome": payload.model_dump(),
+            },
+        }
+
+    return {
+        "messages": state["messages"] + responses,
+        "verification": {
+            "passed": False,
+            "reason": "verification_failed",
+            "message": result.summary(),
+            "outcome": payload.model_dump(),
+        },
+        "iteration": state["iteration"] + 1,
+    }
+
+
+def route_after_verify(state: RepairState) -> str:
+    verification = state.get("verification", {})
+    if verification.get("passed"):
+        return "persist"
+    if verification.get("reason") in {"invalid_finish", "verification_failed"} and (
+        state["iteration"] < MAX_ITERATIONS
+    ):
+        return "agent"
+    return "end"
+
+
+def node_persist(state: RepairState, case_writer: CaseWriter | None = None) -> dict:
+    """只有验证通过才会走到这里。"""
+    if case_writer is None:
+        return {"persist_result": "disabled"}
+
+    data = state.get("verification", {}).get("outcome") or {}
+    case = FailureCaseCreate(
+        error_signature=state["error_signature"][:500],
+        category=data.get("category", "环境问题"),
+        root_cause=data.get("root_cause", ""),
+        solution=data.get("solution", ""),
+        outcome="success",
+        source="auto",
+    )
+    result = case_writer.write(case)
+    logger.info("修复案例沉淀: {}", result)
+    return {"persist_result": result}
+
+
+# ---------------- 构图 ----------------
+def build_repair_graph(
+    verify_fn: VerifyFn,
+    case_writer: CaseWriter | None = None,
+    llm_client: LLMClient | None = None,
+):
+    graph = StateGraph(RepairState)
+    graph.add_node("agent", partial(node_agent, llm_client=llm_client))
+    graph.add_node("tools", node_tools)
+    graph.add_node("verify", partial(node_verify, verify_fn=verify_fn))
+    graph.add_node("persist", partial(node_persist, case_writer=case_writer))
+
+    graph.add_edge(START, "agent")
+    graph.add_conditional_edges(
+        "agent",
+        route_after_agent,
+        {"tools": "tools", "verify": "verify", "agent": "agent", "end": END},
+    )
+    graph.add_edge("tools", "agent")
+    graph.add_conditional_edges(
+        "verify", route_after_verify, {"persist": "persist", "agent": "agent", "end": END}
+    )
+    graph.add_edge("persist", END)
+    return graph.compile()
+
+
+def run_repair_graph(
+    question: str,
+    verify_fn: VerifyFn,
+    case_writer: CaseWriter | None = None,
+    error_signature: str = "",
+    case_ids: list[str] | None = None,
+) -> GraphRunResult:
+    """执行一次修复图，返回类型化结果。"""
+    started = datetime.now()
+    graph = build_repair_graph(verify_fn, case_writer)
+    final = graph.invoke(
+        {
+            "messages": [
+                SystemPrompt(content=REPAIR_SYSTEM_PROMPT),
+                UserQuestion(content=question),
+            ],
+            "iteration": 0,
+            "case_ids": case_ids or [],
+            "error_signature": error_signature,
+        }
+    )
+
+    verification = final.get("verification", {})
+    data = verification.get("outcome")
+    outcome = None
+    if data:
+        outcome = RepairOutcome(
+            claimed_success=bool(data.get("success", False)),
+            root_cause=data.get("root_cause", ""),
+            solution=data.get("solution", ""),
+            evidence=data.get("evidence", ""),
+            suggestions=data.get("suggestions", []),
+        )
+
+    if verification.get("passed"):
+        status = "repaired"
+    elif verification.get("reason") == "agent_reported_failure":
+        status = "repair_failed"
+    elif verification.get("reason") == "verification_failed":
+        status = "verification_failed"
+    else:
+        status = "repair_failed"
+
+    agent_round = AgentRound(
+        round_id=f"round_{uuid.uuid4().hex[:8]}",
+        messages=final["messages"],
+        outcome=outcome,
+        exception=None,
+        started_at=started,
+        finished_at=datetime.now(),
+    )
+
+    return GraphRunResult(
+        agent_round=agent_round,
+        status=status,
+        verification_passed=verification.get("passed"),
+        verification_message=verification.get("message", ""),
+        persist_result=final.get("persist_result", ""),
+    )
