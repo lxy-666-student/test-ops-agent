@@ -286,16 +286,22 @@ def run_repair_graph(
     case_ids: list[str] | None = None,
     tool_registry=None,
     system_prompt: str = REPAIR_SYSTEM_PROMPT,
+    initial_messages: list[AgentMessage] | None = None,
 ) -> GraphRunResult:
-    """执行一次修复图，返回类型化结果。"""
+    """执行一次修复图，返回类型化结果。
+
+    initial_messages 由 ContextBuilder 生成（多轮会话）；不传则使用
+    system_prompt + question 组成的第一轮消息。
+    """
     started = datetime.now()
     graph = build_repair_graph(verify_fn, case_writer, tool_registry=tool_registry)
+    messages = initial_messages or [
+        SystemPrompt(content=system_prompt),
+        UserQuestion(content=question),
+    ]
     final = graph.invoke(
         {
-            "messages": [
-                SystemPrompt(content=system_prompt),
-                UserQuestion(content=question),
-            ],
+            "messages": messages,
             "iteration": 0,
             "case_ids": case_ids or [],
             "error_signature": error_signature,

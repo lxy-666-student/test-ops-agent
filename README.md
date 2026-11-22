@@ -25,6 +25,7 @@
 | V4.0 | 长期记忆 RAG | ✅ 已完成 | Embedding + pgvector + 自动沉淀 | Hit@1 90% / MRR 0.95 |
 | V4.5 | 测试平台与修复闭环 | ✅ 已完成 | YAML 用例执行器 + 修复服务 | 修复验证 1/1 |
 | V4.6 | 代码修复 | ✅ 已完成 | 沙箱代码工具 + 测试验证 | 代码修复 1/1 |
+| V4.7 | 会话与上下文管理 | ✅ 已完成 | SQLite 会话 + 上下文裁剪 | 1 轮会话持久化 |
 | V5.0 | 异步调度 | ⬜ 待开始 | 本地任务管理器（Celery 作为服务端备选） | 并发任务数 |
 
 ### V2.0 子任务
@@ -76,6 +77,14 @@
 - [x] 修复图支持注入工具注册表，代码修复复用 verify/persist
 - [x] 示例项目：`a - b` → `a + b`，测试通过，状态 repaired
 
+### V4.7 子任务
+
+- [x] Session 契约：rounds + summary + 结构化 context
+- [x] SQLite 持久化（会话列表、轮次追加、摘要/上下文更新）
+- [x] ContextBuilder：摘要 + 事实 + 最近 N 轮，按预算裁剪
+- [x] SessionService：一轮 = 构建上下文 → 修复图 → 追加会话
+- [x] 代码修复支持 `--session-id` / `--message` 多轮追问
+
 ## 量化指标
 
 | 指标 | 基准值（人工，估算） | Agent 实测 | 说明 |
@@ -94,6 +103,7 @@
 | 负样本误召回 | 2/2（无阈值） | **0/2**（阈值 0.5） | 相似度下限过滤的实证 |
 | 修复闭环验证 | - | **1/1** | V4.5：MySQL 停止 → Agent 重启 → 重跑 db_health 通过 |
 | 代码修复验证 | - | **1/1** | V4.6：`add` 实现错误 → Agent 改代码 → pytest 通过 |
+| 会话持久化 | - | **1/1** | V4.7：会话与 1 轮修复写入 SQLite，可继续追问 |
 
 > 注：基准值是对"人工读日志、查文档、定位根因"的保守估算，非严格对照实验。
 > 面试被问到时，如实说明这是模拟场景下的演示指标即可 —— 诚实比夸张更值钱。
@@ -166,6 +176,11 @@ docker stop mysql
 .venv/Scripts/python scripts/run_code_repair_v4.py \
     --project examples/code_project --tool pytest
 # 测试参数放在最后：--test-args -q
+
+# 继续修改（同一会话）
+.venv/Scripts/python scripts/run_code_repair_v4.py \
+    --project examples/code_project --tool pytest \
+    --session-id sess_xxx --message "不要改函数签名，换一种实现"
 ```
 
 ## 目录结构
@@ -211,7 +226,11 @@ test-ops-agent/
 │       ├── message_codec.py    #     领域消息 ↔ OpenAI 协议转换
 │       ├── agent_runner.py     #     修复提示词构建
 │       ├── repair_graph.py     #     LangGraph：agent → tools / verify → persist
-│       └── repair_service.py   #     分组 → 评估 → 调用修复图
+│       ├── repair_service.py   #     分组 → 评估 → 调用修复图
+│       ├── session_models.py   #     会话契约（rounds/summary/context）
+│       ├── session_store.py    #     SQLite 会话持久化
+│       ├── context_builder.py  #     摘要 + 事实 + 最近 N 轮（按预算裁剪）
+│       └── session_service.py  #     多轮会话与修复图编排
 ├── data/cases/                 #   故障案例源文件（每条一个 JSON）
 ├── scripts/
 │   ├── run_demo_v1.py          #   V1.0 一键演示
@@ -256,6 +275,7 @@ test-ops-agent/
 | [ADR-006](docs/adr/ADR-006-V4.0原生FunctionCalling.md) | V4.0：工具调用协议从提示词 JSON 升级为原生 Function Calling |
 | [ADR-007](docs/adr/ADR-007-V4.5测试平台与修复闭环.md) | V4.5：薄平台形态、平台验证、规则化评估、五类消息契约 |
 | [ADR-008](docs/adr/ADR-008-V4.6代码修复工具与沙箱.md) | V4.6：代码工具、工作区沙箱、白名单构建、注入式工具注册表 |
+| [ADR-009](docs/adr/ADR-009-V4.7会话管理与上下文构建.md) | V4.7：会话分层、SQLite 持久化、上下文预算裁剪 |
 
 ## 常见问题
 
