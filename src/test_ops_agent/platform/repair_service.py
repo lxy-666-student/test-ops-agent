@@ -20,6 +20,7 @@ from .repair_models import (
     RepairStatus,
 )
 from .result import CaseResult, RunResult
+from .run_store import RunStore
 from .runner import run_cases
 
 _STATUS_MESSAGE = {
@@ -44,17 +45,37 @@ class RunContext:
 
 
 class RepairService:
-    def __init__(self, case_writer: CaseWriter | None = None, graph_runner=run_repair_graph) -> None:
+    def __init__(
+        self,
+        case_writer: CaseWriter | None = None,
+        graph_runner=run_repair_graph,
+        run_store: RunStore | None = None,
+    ) -> None:
         self._runs: dict[str, RunContext] = {}
         self._case_writer = case_writer
         self._graph_runner = graph_runner
+        self._run_store = run_store
 
     # ---- 运行与分组 ----
     def start_run(self, cases: list[TestCase], env: dict[str, str]) -> tuple[str, RunResult]:
         run = run_cases(cases, env)
-        run_id = f"run_{uuid.uuid4().hex[:8]}"
+        if self._run_store is not None:
+            run_id = self._run_store.save(list(cases), dict(env), run)
+        else:
+            run_id = f"run_{uuid.uuid4().hex[:8]}"
         self._runs[run_id] = RunContext(cases=list(cases), env=dict(env), result=run)
         return run_id, run
+
+    def load_run(self, run_id: str) -> RunContext:
+        """从内存或 SQLite 恢复运行上下文（支持服务重启后继续修复）。"""
+        if run_id in self._runs:
+            return self._runs[run_id]
+        if self._run_store is None:
+            raise ValueError(f"未知 run_id: {run_id}")
+        cases, env, result = self._run_store.get(run_id)
+        context = RunContext(cases=cases, env=env, result=result)
+        self._runs[run_id] = context
+        return context
 
     def build_groups(self, run: RunResult) -> list[FailureGroup]:
         groups: dict[tuple[str, int | None], FailureGroup] = {}
@@ -95,9 +116,7 @@ class RepairService:
         case_ids: list[str] | None = None,
         env_hint: str = "",
     ) -> list[RepairResult]:
-        context = self._runs.get(run_id)
-        if context is None:
-            raise ValueError(f"未知 run_id: {run_id}")
+        context = self.load_run(run_id)
 
         groups = self._select(self.build_groups(context.result), group_ids, case_ids)
         results: list[RepairResult] = []

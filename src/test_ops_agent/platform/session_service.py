@@ -33,6 +33,12 @@ class SessionService:
         # 不要叫 list：类体里会遮蔽内置 list，导致后面的 list[...] 注解报错
         return self._store.list(limit=limit)
 
+    def update_context(self, session_id: str, **updates) -> Session:
+        session = self._store.get(session_id)
+        context = session.context.model_copy(update=updates)
+        self._store.update_context(session_id, context)
+        return self._store.get(session_id)
+
     # ---- 执行一轮 ----
     def run_round(
         self,
