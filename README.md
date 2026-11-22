@@ -4,6 +4,8 @@
 # test-ops-agent（测试运维智能体）
 
 > 自动排查与修复测试故障的 AI Agent —— 从"日志分析脚本"到"企业级异步智能体"的渐进式实战项目。
+>
+> 📖 项目全景图（流程 → 功能 → 文件）：[docs/PROJECT_MAP.md](docs/PROJECT_MAP.md)
 
 ## 项目使命
 
