@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TestOps 平台 - 会话与修复</title>
+<style>
+  :root { --bg:#0b1220; --panel:#111b2e; --card:#16233a; --text:#e2e8f0; --muted:#8fa3bf; --accent:#38bdf8; --ok:#34d399; --err:#f87171; --line:#22324d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Microsoft YaHei", sans-serif; background:var(--bg); color:var(--text); height:100vh; overflow:hidden; }
+  .app { display:grid; grid-template-columns: 300px 1fr; height:100vh; }
+  .sidebar { background:var(--panel); border-right:1px solid var(--line); padding:20px; display:flex; flex-direction:column; gap:14px; overflow:hidden; }
+  h1 { font-size:18px; margin:0 0 4px; }
+  .muted { color:var(--muted); font-size:12px; }
+  input, select, textarea { width:100%; background:#0d1728; border:1px solid var(--line); color:var(--text); border-radius:8px; padding:9px 10px; font-size:13px; outline:none; }
+  input:focus, select:focus, textarea:focus { border-color:var(--accent); }
+  form { display:flex; flex-direction:column; gap:8px; }
+  button { background:var(--accent); color:#07111f; border:0; border-radius:8px; padding:9px 12px; font-weight:600; cursor:pointer; font-size:13px; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .list-title { font-size:12px; color:var(--muted); margin-top:6px; }
+  #session-list { overflow-y:auto; display:flex; flex-direction:column; gap:8px; padding-right:4px; }
+  .session-item { text-align:left; background:var(--card); color:var(--text); border:1px solid transparent; border-radius:10px; padding:10px; cursor:pointer; }
+  .session-item:hover { border-color:var(--line); }
+  .session-item.active { border-color:var(--accent); }
+  .session-title { font-size:13px; font-weight:600; margin-bottom:4px; }
+  main { display:flex; flex-direction:column; height:100vh; }
+  header { padding:18px 26px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; }
+  header h2 { margin:0 0 4px; font-size:18px; }
+  .rounds { flex:1; overflow-y:auto; padding:22px 26px; display:flex; flex-direction:column; gap:18px; }
+  .round { display:flex; flex-direction:column; gap:10px; }
+  .bubble { border-radius:12px; padding:12px 14px; font-size:14px; line-height:1.65; white-space:pre-wrap; word-break:break-word; }
+  .bubble.user { background:#1d3557; align-self:flex-end; max-width:72%; }
+  .bubble.agent { background:var(--card); border:1px solid var(--line); max-width:86%; }
+  .badge { display:inline-block; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:600; margin-bottom:8px; }
+  .badge.ok { background:rgba(52,211,153,.15); color:var(--ok); }
+  .badge.err { background:rgba(248,113,113,.15); color:var(--err); }
+  .badge.run { background:rgba(56,189,248,.15); color:var(--accent); }
+  .row { margin:5px 0; }
+  .row b { color:var(--muted); font-weight:500; }
+  .empty { color:var(--muted); font-size:14px; text-align:center; margin-top:40px; }
+  .composer { border-top:1px solid var(--line); padding:16px 26px; display:flex; flex-direction:column; gap:10px; }
+  .composer-actions { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .composer textarea { resize:vertical; min-height:64px; max-height:160px; }
+  #send-btn { min-width:120px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div>
+      <h1>🛠 TestOps 平台</h1>
+      <div class="muted">会话 · 代码修复 · 验证</div>
+    </div>
+    <form id="new-form">
+      <input id="new-title" placeholder="会话名称" value="代码修复" />
+      <input id="new-project" placeholder="项目路径，例如 E:/my-project" />
+      <select id="new-tool">
+        <option value="pytest">pytest</option>
+        <option value="mvn">mvn</option>
+        <option value="gradle">gradle</option>
+        <option value="cmake">cmake</option>
+        <option value="make">make</option>
+      </select>
+      <button type="submit">新建会话</button>
+    </form>
+    <div class="list-title">历史会话</div>
+    <div id="session-list"><div class="empty">加载中...</div></div>
+  </aside>
+
+  <main>
+    <header>
+      <div>
+        <h2 id="title">选择或新建会话</h2>
+        <div id="meta" class="muted"></div>
+      </div>
+      <span id="badge" class="badge hidden"></span>
+    </header>
+    <section id="rounds" class="rounds"><div class="empty">暂无对话</div></section>
+    <form id="send-form" class="composer">
+      <textarea id="message" placeholder="输入修改要求；留空则根据测试失败自动修复"></textarea>
+      <div class="composer-actions">
+        <span id="status" class="muted"></span>
+        <button id="send-btn" type="submit">发送 / 修复</button>
+      </div>
+    </form>
+  </main>
+</div>
+
+<script>
+let current = null;
+
+async function api(path, options = {}) {
+  const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...options });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+  return data;
+}
+
+function setStatus(text) { document.getElementById("status").textContent = text || ""; }
+
+async function loadSessions() {
+  const list = await api("/sessions");
+  const box = document.getElementById("session-list");
+  box.innerHTML = "";
+  if (!list.length) { box.innerHTML = '<div class="empty">还没有会话</div>'; return; }
+  for (const s of list) {
+    const el = document.createElement("button");
+    el.className = "session-item" + (current && current.id === s.id ? " active" : "");
+    el.onclick = () => openSession(s.id);
+    const title = document.createElement("div");
+    title.className = "session-title";
+    title.textContent = s.title;
+    const meta = document.createElement("div");
+    meta.className = "muted";
+    meta.textContent = `${s.round_count} 轮 · ${s.project_root || "未绑定项目"}`;
+    el.append(title, meta);
+    box.appendChild(el);
+  }
+}
+
+async function createSession(event) {
+  event.preventDefault();
+  const title = document.getElementById("new-title").value.trim() || "新会话";
+  const project = document.getElementById("new-project").value.trim();
+  const tool = document.getElementById("new-tool").value;
+  if (!project) { alert("请填写项目路径"); return; }
+  const session = await api("/sessions", {
+    method: "POST",
+    body: JSON.stringify({ title, project_root: project, test_tool: tool }),
+  });
+  await loadSessions();
+  await openSession(session.id);
+}
+
+async function openSession(id) {
+  current = await api(`/sessions/${id}`);
+  document.getElementById("title").textContent = current.title;
+  document.getElementById("meta").textContent =
+    `${current.rounds.length} 轮 · ${current.context.project_root || "未绑定项目"}`;
+  renderRounds(current);
+  await loadSessions();
+}
+
+function questionOf(round) {
+  const msg = (round.messages || []).find((m) => m.type === "user_question");
+  return msg ? msg.content : "";
+}
+
+function row(label, value) {
+  const div = document.createElement("div");
+  div.className = "row";
+  const b = document.createElement("b");
+  b.textContent = label + "：";
+  div.append(b, document.createTextNode(value || "—"));
+  return div;
+}
+
+function renderRounds(session) {
+  const box = document.getElementById("rounds");
+  box.innerHTML = "";
+  if (!session.rounds.length) {
+    box.innerHTML = '<div class="empty">暂无对话。输入要求后点击“发送 / 修复”。</div>';
+    return;
+  }
+  for (const round of session.rounds) {
+    const wrap = document.createElement("div");
+    wrap.className = "round";
+
+    const q = document.createElement("div");
+    q.className = "bubble user";
+    q.textContent = questionOf(round) || "(无用户问题)";
+    wrap.appendChild(q);
+
+    const a = document.createElement("div");
+    a.className = "bubble agent";
+    const outcome = round.outcome;
+    if (!outcome) {
+      a.textContent = "本轮没有结论。";
+    } else {
+      const badge = document.createElement("span");
+      badge.className = "badge " + (outcome.claimed_success ? "ok" : "err");
+      badge.textContent = outcome.claimed_success ? "Agent 报告成功" : "Agent 报告失败";
+      a.appendChild(badge);
+      a.appendChild(row("根因", outcome.root_cause));
+      a.appendChild(row("修复", outcome.solution));
+      a.appendChild(row("证据", outcome.evidence));
+      if (outcome.suggestions && outcome.suggestions.length) {
+        a.appendChild(row("建议", outcome.suggestions.join("；")));
+      }
+    }
+    wrap.appendChild(a);
+    box.appendChild(wrap);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+async function pollTask(taskId) {
+  for (let i = 0; i < 150; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const info = await api(`/tasks/${taskId}`);
+    setStatus(`任务状态：${info.status}`);
+    if (info.status === "succeeded") {
+      const result = info.result || {};
+      setStatus(result.status === "repaired" ? "修复成功，会话已更新" : `任务完成：${result.status || ""}`);
+      return;
+    }
+    if (info.status === "failed") {
+      setStatus("任务失败：" + (info.error || ""));
+      return;
+    }
+  }
+  setStatus("任务超时");
+}
+
+async function send(event) {
+  event.preventDefault();
+  if (!current) { alert("请先选择或新建会话"); return; }
+  const project = current.context.project_root;
+  if (!project) { alert("当前会话没有绑定项目路径"); return; }
+
+  const message = document.getElementById("message").value.trim();
+  const tool = current.context.test_tool || "pytest";
+  const btn = document.getElementById("send-btn");
+  btn.disabled = true;
+  setStatus("提交任务中...");
+  try {
+    const task = await api(`/sessions/${current.id}/code-repair`, {
+      method: "POST",
+      body: JSON.stringify({ project_root: project, message: message || null, tool }),
+    });
+    document.getElementById("message").value = "";
+    await pollTask(task.task_id);
+    await openSession(current.id);
+  } catch (err) {
+    setStatus("失败：" + err.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+document.getElementById("new-form").addEventListener("submit", createSession);
+document.getElementById("send-form").addEventListener("submit", send);
+loadSessions().catch((err) => setStatus("加载会话失败：" + err.message));
+</script>
+</body>
+</html>
