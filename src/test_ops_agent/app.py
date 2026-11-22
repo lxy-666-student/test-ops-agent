@@ -19,13 +19,20 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 
+from .api.platform_routes import router as platform_router
 from .api.routes import router
-from .config import get_settings
+from .config import PROJECT_ROOT, get_settings
 from .llm import LLMClient
 from .logging_config import setup_logging
+from .memory.autowrite import CaseWriter
 from .memory.embedding import EmbeddingClient
 from .memory.retriever import CaseRetriever
 from .memory.store import CaseStore
+from .platform.repair_service import RepairService
+from .platform.run_store import RunStore
+from .platform.session_service import SessionService
+from .platform.session_store import SessionStore
+from .platform.task_manager import TaskManager
 
 STATIC_DIR = Path(__file__).parent / "static"
 
@@ -68,21 +75,38 @@ async def lifespan(app: FastAPI):
     except Exception as exc:  # noqa: BLE001 —— 数据库/网络问题不应阻断诊断服务
         logger.warning("长期记忆初始化失败，诊断将不带参考资料: {}", exc)
 
+    # 平台资源：会话、任务、运行上下文、修复服务
+    artifacts = PROJECT_ROOT / "artifacts"
+    app.state.session_service = SessionService(SessionStore(artifacts / "sessions.db"))
+    app.state.task_manager = TaskManager(artifacts / "tasks.db", max_workers=1)
+    app.state.run_store = RunStore(artifacts / "runs.db")
+    app.state.memory_writer = (
+        CaseWriter(app.state.embedder, app.state.case_store)
+        if app.state.embedder is not None and app.state.case_store is not None
+        else None
+    )
+    app.state.repair_service = RepairService(
+        case_writer=app.state.memory_writer,
+        run_store=app.state.run_store,
+    )
+    logger.info("平台资源已就绪（sessions/tasks/runs）")
+
     yield
 
+    app.state.task_manager.close()
     app.state.llm_client.close()
     for attr in ("embedder", "case_store"):  # 逆序释放资源
         resource = getattr(app.state, attr, None)
         if resource is not None:
             resource.close()
-    logger.info("LLM 客户端与记忆资源已关闭")
+    logger.info("LLM 客户端、任务与记忆资源已关闭")
 
 
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Test Ops Agent",
-        description="测试运维智能体：上传 JUnit XML，AI 诊断失败原因",
-        version="2.0.0",
+        description="测试运维智能体：接口用例执行、AI 诊断、环境/代码自愈",
+        version="4.8.0",
         lifespan=lifespan,
     )
 
@@ -102,6 +126,7 @@ def create_app() -> FastAPI:
 
     # 路由注册顺序有讲究：API 路由在前，静态文件挂在 "/" 兜底
     app.include_router(router)
+    app.include_router(platform_router)
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     return app
 
