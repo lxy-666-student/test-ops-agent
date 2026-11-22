@@ -3,13 +3,18 @@
 铁律：敏感信息（API Key）绝不硬编码，一律走 .env；
       .env 必须进 .gitignore —— 这是安全红线，面试必考。
 """
+import sys
 from functools import lru_cache
 from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# 项目根目录：config.py 位于 src/test_ops_agent/ 下，向上三级即根目录
-PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+if getattr(sys, "frozen", False):
+    # PyInstaller 打包后：.env / artifacts 放在 exe 同目录
+    PROJECT_ROOT = Path(sys.executable).resolve().parent
+else:
+    # 源码运行：config.py 位于 src/test_ops_agent/ 下，向上三级即根目录
+    PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 class Settings(BaseSettings):

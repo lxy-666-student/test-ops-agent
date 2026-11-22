@@ -26,7 +26,7 @@
 | V4.5 | 测试平台与修复闭环 | ✅ 已完成 | YAML 用例执行器 + 修复服务 | 修复验证 1/1 |
 | V4.6 | 代码修复 | ✅ 已完成 | 沙箱代码工具 + 测试验证 | 代码修复 1/1 |
 | V4.7 | 会话与上下文管理 | ✅ 已完成 | SQLite 会话 + 上下文裁剪 | 1 轮会话持久化 |
-| V5.0 | 异步调度 | ⬜ 待开始 | 本地任务管理器（Celery 作为服务端备选） | 并发任务数 |
+| V4.8 / V5 | 平台 API + 本地异步 | ✅ 已完成 | TaskManager + API + 本地 UI + 打包 | 异步修复 1/1 |
 
 ### V2.0 子任务
 
@@ -85,6 +85,15 @@
 - [x] SessionService：一轮 = 构建上下文 → 修复图 → 追加会话
 - [x] 代码修复支持 `--session-id` / `--message` 多轮追问
 
+### V4.8 / V5 子任务
+
+- [x] RunStore：run_id → 完整用例/环境/结果（SQLite）
+- [x] 本地 TaskManager：线程池 + 任务状态（pending/running/succeeded/failed）
+- [x] 平台 API：/sessions、/runs、/repairs、/tasks
+- [x] 本地 UI：多会话、发送修复、任务轮询（platform.html）
+- [x] 桌面启动器 + PyInstaller 打包脚本
+- [x] 实测：异步修复任务 succeeded / repaired，代码修复 1 passed
+
 ## 量化指标
 
 | 指标 | 基准值（人工，估算） | Agent 实测 | 说明 |
@@ -104,6 +113,7 @@
 | 修复闭环验证 | - | **1/1** | V4.5：MySQL 停止 → Agent 重启 → 重跑 db_health 通过 |
 | 代码修复验证 | - | **1/1** | V4.6：`add` 实现错误 → Agent 改代码 → pytest 通过 |
 | 会话持久化 | - | **1/1** | V4.7：会话与 1 轮修复写入 SQLite，可继续追问 |
+| 异步修复任务 | - | **1/1** | V4.8：`task_id` 轮询 → succeeded / repaired |
 
 > 注：基准值是对"人工读日志、查文档、定位根因"的保守估算，非严格对照实验。
 > 面试被问到时，如实说明这是模拟场景下的演示指标即可 —— 诚实比夸张更值钱。
@@ -183,6 +193,21 @@ docker stop mysql
     --session-id sess_xxx --message "不要改函数签名，换一种实现"
 ```
 
+### V4.8（平台 API / 本地 UI / 打包）
+
+```bash
+# 启动本地平台（自动打开浏览器）
+.venv/Scripts/python scripts/desktop_launcher.py
+# 或手动启动：uvicorn src.test_ops_agent.app:app --port 8123
+# 页面：http://127.0.0.1:8123/platform.html
+# API 文档：http://127.0.0.1:8123/docs
+
+# 打包 exe（需要 pip install pyinstaller）
+.venv/Scripts/python scripts/build_exe.py
+```
+
+打包说明见 [docs/PACKAGING.md](docs/PACKAGING.md)。
+
 ## 目录结构
 
 ```
@@ -230,7 +255,9 @@ test-ops-agent/
 │       ├── session_models.py   #     会话契约（rounds/summary/context）
 │       ├── session_store.py    #     SQLite 会话持久化
 │       ├── context_builder.py  #     摘要 + 事实 + 最近 N 轮（按预算裁剪）
-│       └── session_service.py  #     多轮会话与修复图编排
+│       ├── session_service.py  #     多轮会话与修复图编排
+│       ├── run_store.py        #     run_id → 用例/环境/结果（SQLite）
+│       └── task_manager.py     #     本地异步任务（线程池 + SQLite 状态）
 ├── data/cases/                 #   故障案例源文件（每条一个 JSON）
 ├── scripts/
 │   ├── run_demo_v1.py          #   V1.0 一键演示
@@ -244,6 +271,8 @@ test-ops-agent/
 │   ├── run_cases_v4.py         #   V4.5 执行 YAML 用例
 │   ├── run_repair_v4.py        #   V4.5 修复闭环演示
 │   ├── run_code_repair_v4.py   #   V4.6 代码修复闭环演示
+│   ├── desktop_launcher.py     #   本地启动器（自动打开浏览器）
+│   ├── build_exe.py            #   PyInstaller 打包脚本
 │   └── clean_v1.py             #   一键重置（只删可再生产物）
 ├── tests/
 │   ├── test_parser.py          #   单元测试（必须全绿）
@@ -276,6 +305,7 @@ test-ops-agent/
 | [ADR-007](docs/adr/ADR-007-V4.5测试平台与修复闭环.md) | V4.5：薄平台形态、平台验证、规则化评估、五类消息契约 |
 | [ADR-008](docs/adr/ADR-008-V4.6代码修复工具与沙箱.md) | V4.6：代码工具、工作区沙箱、白名单构建、注入式工具注册表 |
 | [ADR-009](docs/adr/ADR-009-V4.7会话管理与上下文构建.md) | V4.7：会话分层、SQLite 持久化、上下文预算裁剪 |
+| [ADR-010](docs/adr/ADR-010-V4.8平台API本地异步与桌面打包.md) | V4.8：平台 API、本地 TaskManager、本地 UI、PyInstaller 打包 |
 
 ## 常见问题
 
