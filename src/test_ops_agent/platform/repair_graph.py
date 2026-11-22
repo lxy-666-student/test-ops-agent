@@ -40,7 +40,7 @@ from .repair_models import (
 )
 from .result import RunResult
 
-MAX_ITERATIONS = 6
+MAX_ITERATIONS = 8
 
 VerifyFn = Callable[[], RunResult]
 
@@ -65,11 +65,16 @@ def _get_client() -> LLMClient:
 
 
 # ---------------- 节点 ----------------
-def node_agent(state: RepairState, llm_client: LLMClient | None = None) -> dict:
+def node_agent(
+    state: RepairState,
+    llm_client: LLMClient | None = None,
+    tool_registry=None,
+) -> dict:
     client = llm_client or _get_client()
+    tools = tool_registry or registry
     try:
         raw = client.chat_with_tools(
-            to_openai_messages(state["messages"]), registry.openai_tools()
+            to_openai_messages(state["messages"]), tools.openai_tools()
         )
     except Exception as exc:  # noqa: BLE001 —— 一轮失败要记录，而不是崩掉整张图
         logger.exception("Agent 调用失败")
@@ -80,8 +85,17 @@ def node_agent(state: RepairState, llm_client: LLMClient | None = None) -> dict:
         }
 
     reply = from_openai(raw)
+    messages = state["messages"] + [reply]
+    if not reply.tool_calls:
+        # 模型只输出文字、没有调用工具：强制它继续，直到调用 finish
+        messages.append(
+            ErrorFeedback(
+                content="不要只输出文字。请调用工具继续排查，或调用 finish 提交结论。",
+                source="validation",
+            )
+        )
     return {
-        "messages": state["messages"] + [reply],
+        "messages": messages,
         "iteration": state["iteration"] + 1,
     }
 
@@ -89,15 +103,16 @@ def node_agent(state: RepairState, llm_client: LLMClient | None = None) -> dict:
 def route_after_agent(state: RepairState) -> str:
     last = state["messages"][-1]
     if not isinstance(last, AssistantReply):
+        # ErrorFeedback（例如"必须调用 finish"）→ 回到 agent 重试
         return "agent" if state["iteration"] < MAX_ITERATIONS else "end"
     if any(call.name == "finish" for call in last.tool_calls):
         return "verify"
     if last.tool_calls:
         return "tools" if state["iteration"] < MAX_ITERATIONS else "end"
-    return "end"
+    return "agent" if state["iteration"] < MAX_ITERATIONS else "end"
 
 
-def node_tools(state: RepairState) -> dict:
+def node_tools(state: RepairState, tool_registry=None) -> dict:
     last = state["messages"][-1]
     if not isinstance(last, AssistantReply):
         return {
@@ -105,11 +120,12 @@ def node_tools(state: RepairState) -> dict:
             + [ErrorFeedback(content="无法解析的动作", source="validation")]
         }
 
+    tools = tool_registry or registry
     results = []
     for call in last.tool_calls:
         if call.name == "finish":  # finish 由 verify 节点处理
             continue
-        observation = registry.execute(call.name, call.arguments)
+        observation = tools.execute(call.name, call.arguments)
         logger.info("工具 {} 返回: {}", call.name, observation[:120])
         results.append(
             ToolResult(tool_call_id=call.id, name=call.name, content=observation[:2000])
@@ -117,18 +133,19 @@ def node_tools(state: RepairState) -> dict:
     return {"messages": state["messages"] + results}
 
 
-def node_verify(state: RepairState, verify_fn: VerifyFn) -> dict:
+def node_verify(state: RepairState, verify_fn: VerifyFn, tool_registry=None) -> dict:
     """解析 finish，并用平台用例重跑做事实核查。"""
     last = state["messages"][-1]
     responses = []
     finish_call = None
+    tools = tool_registry or registry
 
     # 同一轮里并行的其他工具照常执行，保证每个 tool_call 都有响应
     for call in last.tool_calls:
         if call.name == "finish":
             finish_call = call
             continue
-        observation = registry.execute(call.name, call.arguments)
+        observation = tools.execute(call.name, call.arguments)
         responses.append(
             ToolResult(tool_call_id=call.id, name=call.name, content=observation[:2000])
         )
@@ -235,11 +252,16 @@ def build_repair_graph(
     verify_fn: VerifyFn,
     case_writer: CaseWriter | None = None,
     llm_client: LLMClient | None = None,
+    tool_registry=None,
 ):
     graph = StateGraph(RepairState)
-    graph.add_node("agent", partial(node_agent, llm_client=llm_client))
-    graph.add_node("tools", node_tools)
-    graph.add_node("verify", partial(node_verify, verify_fn=verify_fn))
+    graph.add_node(
+        "agent", partial(node_agent, llm_client=llm_client, tool_registry=tool_registry)
+    )
+    graph.add_node("tools", partial(node_tools, tool_registry=tool_registry))
+    graph.add_node(
+        "verify", partial(node_verify, verify_fn=verify_fn, tool_registry=tool_registry)
+    )
     graph.add_node("persist", partial(node_persist, case_writer=case_writer))
 
     graph.add_edge(START, "agent")
@@ -262,14 +284,16 @@ def run_repair_graph(
     case_writer: CaseWriter | None = None,
     error_signature: str = "",
     case_ids: list[str] | None = None,
+    tool_registry=None,
+    system_prompt: str = REPAIR_SYSTEM_PROMPT,
 ) -> GraphRunResult:
     """执行一次修复图，返回类型化结果。"""
     started = datetime.now()
-    graph = build_repair_graph(verify_fn, case_writer)
+    graph = build_repair_graph(verify_fn, case_writer, tool_registry=tool_registry)
     final = graph.invoke(
         {
             "messages": [
-                SystemPrompt(content=REPAIR_SYSTEM_PROMPT),
+                SystemPrompt(content=system_prompt),
                 UserQuestion(content=question),
             ],
             "iteration": 0,

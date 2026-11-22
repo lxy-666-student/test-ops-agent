@@ -24,6 +24,7 @@
 | V3.0 | 有行动力的 Agent | ✅ 已完成 | 手写 ReAct + LangGraph 重构 + Docker 工具 | MTTR 12.6s |
 | V4.0 | 长期记忆 RAG | ✅ 已完成 | Embedding + pgvector + 自动沉淀 | Hit@1 90% / MRR 0.95 |
 | V4.5 | 测试平台与修复闭环 | ✅ 已完成 | YAML 用例执行器 + 修复服务 | 修复验证 1/1 |
+| V4.6 | 代码修复 | ✅ 已完成 | 沙箱代码工具 + 测试验证 | 代码修复 1/1 |
 | V5.0 | 异步调度 | ⬜ 待开始 | 本地任务管理器（Celery 作为服务端备选） | 并发任务数 |
 
 ### V2.0 子任务
@@ -65,6 +66,16 @@
 - [x] 五类消息契约（SystemPrompt/UserQuestion/AssistantReply/ToolResult/ErrorFeedback）
 - [x] `/health/db` 依赖探针 + 端到端修复演示
 
+### V4.6 子任务
+
+- [x] 工作区沙箱（路径逃逸拒绝、忽略目录、读写大小限制、敏感文件拦截）
+- [x] 代码工具：list/read/search/project_info/git_status/git_diff
+- [x] 写入工具：replace_in_file / create_file / write_file（覆盖需显式确认）
+- [x] 构建测试白名单：pytest / mvn / gradle / cmake / make
+- [x] 项目 venv 自动探测，避免依赖不匹配
+- [x] 修复图支持注入工具注册表，代码修复复用 verify/persist
+- [x] 示例项目：`a - b` → `a + b`，测试通过，状态 repaired
+
 ## 量化指标
 
 | 指标 | 基准值（人工，估算） | Agent 实测 | 说明 |
@@ -82,6 +93,7 @@
 | 检索 MRR | - | **0.950** | 正确答案平均排在很靠前的位置 |
 | 负样本误召回 | 2/2（无阈值） | **0/2**（阈值 0.5） | 相似度下限过滤的实证 |
 | 修复闭环验证 | - | **1/1** | V4.5：MySQL 停止 → Agent 重启 → 重跑 db_health 通过 |
+| 代码修复验证 | - | **1/1** | V4.6：`add` 实现错误 → Agent 改代码 → pytest 通过 |
 
 > 注：基准值是对"人工读日志、查文档、定位根因"的保守估算，非严格对照实验。
 > 面试被问到时，如实说明这是模拟场景下的演示指标即可 —— 诚实比夸张更值钱。
@@ -147,6 +159,15 @@ docker stop mysql
     --env-hint "MySQL 容器名为 mysql，映射到宿主端口 3307"
 ```
 
+### V4.6（代码修复）
+
+```bash
+# 示例项目里 add 被写成了 a - b，Agent 会读代码、改文件、跑测试验证
+.venv/Scripts/python scripts/run_code_repair_v4.py \
+    --project examples/code_project --tool pytest
+# 测试参数放在最后：--test-args -q
+```
+
 ## 目录结构
 
 ```
@@ -169,6 +190,7 @@ test-ops-agent/
 │   │   ├── agentaction.py      #     AgentAction（手写 ReAct 教学版契约）
 │   │   ├── tool_registry.py    #     工具注册表：自动生成 Function Schema
 │   │   ├── tools.py            #     Docker 工具（restart/logs/status/finish）
+│   │   ├── code_tools.py       #     代码工具（读写/搜索/构建测试，工作区沙箱）
 │   │   ├── reactloop.py        #     手写 ReAct 循环（V3.1，理解本质用）
 │   │   └── graph.py            #     原生 Function Calling：agent→tools/verify→persist
 │   ├── memory/                 #   V4.0 长期记忆层
@@ -202,6 +224,7 @@ test-ops-agent/
 │   ├── eval_retrieval_v4.py    #   V4.0 检索评测（Hit@1/Hit@3/MRR）
 │   ├── run_cases_v4.py         #   V4.5 执行 YAML 用例
 │   ├── run_repair_v4.py        #   V4.5 修复闭环演示
+│   ├── run_code_repair_v4.py   #   V4.6 代码修复闭环演示
 │   └── clean_v1.py             #   一键重置（只删可再生产物）
 ├── tests/
 │   ├── test_parser.py          #   单元测试（必须全绿）
@@ -232,6 +255,7 @@ test-ops-agent/
 | [ADR-005](docs/adr/ADR-005-V4.0自动记忆与工具注册.md) | V4.0-U6：事实核查验证、自动沉淀、工具注册表、评测方法 |
 | [ADR-006](docs/adr/ADR-006-V4.0原生FunctionCalling.md) | V4.0：工具调用协议从提示词 JSON 升级为原生 Function Calling |
 | [ADR-007](docs/adr/ADR-007-V4.5测试平台与修复闭环.md) | V4.5：薄平台形态、平台验证、规则化评估、五类消息契约 |
+| [ADR-008](docs/adr/ADR-008-V4.6代码修复工具与沙箱.md) | V4.6：代码工具、工作区沙箱、白名单构建、注入式工具注册表 |
 
 ## 常见问题
 
