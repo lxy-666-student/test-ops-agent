@@ -26,7 +26,6 @@ from ..llm import LLMClient
 from ..memory.autowrite import CaseWriter
 from ..memory.schemas import FailureCaseCreate
 from .agent_runner import REPAIR_SYSTEM_PROMPT
-from .message_codec import from_openai, to_openai_messages
 from .repair_models import (
     AgentMessage,
     AgentRound,
@@ -39,6 +38,7 @@ from .repair_models import (
     UserQuestion,
 )
 from .result import RunResult
+from .typed_chat import TypedChatClient
 
 MAX_ITERATIONS = 8
 
@@ -73,9 +73,8 @@ def node_agent(
     client = llm_client or _get_client()
     tools = tool_registry or registry
     try:
-        raw = client.chat_with_tools(
-            to_openai_messages(state["messages"]), tools.openai_tools()
-        )
+        # 平台层只接触契约对象；dict 转换收敛在 TypedChatClient 内部
+        reply = TypedChatClient(client).chat(state["messages"], tools.openai_tools())
     except Exception as exc:  # noqa: BLE001 —— 一轮失败要记录，而不是崩掉整张图
         logger.exception("Agent 调用失败")
         return {
@@ -84,7 +83,6 @@ def node_agent(
             "iteration": state["iteration"] + 1,
         }
 
-    reply = from_openai(raw)
     messages = state["messages"] + [reply]
     if not reply.tool_calls:
         # 模型只输出文字、没有调用工具：强制它继续，直到调用 finish

@@ -118,6 +118,10 @@ class LLMClient:
     def chat_with_tools(self, messages: list[dict], tools: list[dict]) -> dict:
         """原生 Function Calling：工具以 JSON Schema 通过 API 下发。
 
+        **这是传输层，输入/输出都是 OpenAI 原始 dict。**
+        领域/平台层不要直接使用它，请用 `platform.typed_chat.TypedChatClient`
+        获得 `AssistantReply` 契约对象。
+
         返回标准 assistant message：
           - 要调用工具时：{"role": "assistant", "tool_calls": [{"id","type","function":{name,arguments}}]}
           - 直接回答时：  {"role": "assistant", "content": "..."}
