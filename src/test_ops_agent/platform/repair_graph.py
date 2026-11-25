@@ -40,6 +40,7 @@ from .repair_models import (
 from .result import RunResult
 from .typed_chat import TypedChatClient
 
+# 最多调用 agent 的次数（不是 LLM token 计数）；verify 失败不额外占用预算
 MAX_ITERATIONS = 8
 
 VerifyFn = Callable[[], RunResult]
@@ -47,7 +48,7 @@ VerifyFn = Callable[[], RunResult]
 
 class RepairState(TypedDict):
     messages: list[AgentMessage]
-    iteration: int
+    iteration: int  # 已调用的 agent 次数；只有 node_agent 会递增
     case_ids: list[str]
     error_signature: str
     verification: NotRequired[dict]
@@ -165,7 +166,6 @@ def node_verify(state: RepairState, verify_fn: VerifyFn, tool_registry=None) -> 
         return {
             "messages": state["messages"] + responses,
             "verification": {"passed": False, "reason": "invalid_finish"},
-            "iteration": state["iteration"] + 1,
         }
 
     if not payload.success:
@@ -211,7 +211,6 @@ def node_verify(state: RepairState, verify_fn: VerifyFn, tool_registry=None) -> 
             "message": result.summary(),
             "outcome": payload.model_dump(),
         },
-        "iteration": state["iteration"] + 1,
     }
 
 

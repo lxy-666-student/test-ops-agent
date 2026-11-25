@@ -33,6 +33,7 @@ from ..prompts import build_native_agent_prompt
 from .contracts import FinishPayload
 from .tools import container_is_running, registry
 
+# 最多调用 agent 的次数（不是 LLM token 计数）；verify 失败不额外占用预算
 MAX_ITERATIONS = 6
 FINISH = "finish"
 
@@ -49,7 +50,7 @@ def _get_client() -> LLMClient:
 
 class AgentState(TypedDict):
     messages: list  # OpenAI 消息格式（含 tool_calls / role=tool）
-    iteration: int
+    iteration: int  # 已调用的 agent 次数；只有 node_agent 会递增
     verification: NotRequired[dict]
     persist_result: NotRequired[str]
 
@@ -192,7 +193,6 @@ def node_verify(state: AgentState) -> dict:
         return {
             "messages": state["messages"] + responses,
             "verification": {"passed": False, "reason": "invalid_finish"},
-            "iteration": state["iteration"] + 1,
         }
 
     if not payload.success:
@@ -228,7 +228,6 @@ def node_verify(state: AgentState) -> dict:
     return {
         "messages": state["messages"] + responses,
         "verification": {"passed": False, "reason": "fact_check_failed", "evidence": evidence},
-        "iteration": state["iteration"] + 1,
     }
 
 
