@@ -55,6 +55,22 @@ def test_detect_python_prefers_project_venv(tmp_path):
     assert detect_python(tmp_path) == str(venv_python)
 
 
+def test_git_log_tool(tmp_path):
+    from git import Repo
+
+    repo = Repo.init(tmp_path)
+    with repo.config_writer() as config:
+        config.set_value("user", "name", "tester")
+        config.set_value("user", "email", "tester@example.com")
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    repo.index.add(["a.txt"])
+    repo.index.commit("initial commit")
+
+    registry = build_code_registry(tmp_path)
+    output = registry.execute("git_log", {"limit": 1})
+    assert "initial commit" in output
+
+
 def test_run_tests_whitelist(tmp_path):
     (tmp_path / "test_ok.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
     registry = build_code_registry(tmp_path)

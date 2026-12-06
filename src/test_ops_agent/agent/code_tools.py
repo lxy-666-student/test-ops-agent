@@ -15,6 +15,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from git import InvalidGitRepositoryError, NoSuchPathError, Repo
 from loguru import logger
 
 from .contracts import FinishPayload
@@ -294,6 +295,25 @@ def build_code_registry(
             except ValueError as exc:
                 return f"失败: {exc}"
         return _git(workspace, args)
+
+    @registry.register(
+        name="git_log",
+        description="查看最近提交记录（hash/时间/作者/说明），用于失败归因。",
+        parameters={"limit": "返回条数，默认 5，最多 20"},
+    )
+    def git_log(limit: int = 5) -> str:
+        try:
+            repo = Repo(workspace.root)
+        except (InvalidGitRepositoryError, NoSuchPathError):
+            return "失败: 当前目录不是 Git 仓库"
+        lines = []
+        for commit in repo.iter_commits(max_count=min(max(limit, 1), 20)):
+            message = commit.message.strip().splitlines()[0][:100]
+            lines.append(
+                f"{commit.hexsha[:8]} {commit.committed_datetime:%Y-%m-%d %H:%M} "
+                f"{commit.author.name}: {message}"
+            )
+        return "\n".join(lines) or "(无提交)"
 
     if allow_write:
 

@@ -23,3 +23,6 @@ pyyaml>=6.0
 # V5.0 服务端模式：Celery + Redis
 celery>=5.4
 redis>=5.0
+
+# V4.6 代码工具：Git 归因
+GitPython>=3.1
