@@ -36,6 +36,11 @@ def main() -> int:
         "langgraph",
         "--collect-all",
         "langchain_core",
+        "--collect-all",
+        "PySide6",
+        "--collect-all",
+        "sqlite_vec",
+        "--windowed",
         "scripts/desktop_launcher.py",
     ]
     print("执行:", " ".join(command))

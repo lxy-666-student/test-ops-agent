@@ -24,6 +24,23 @@ from .platform_schemas import (
 router = APIRouter(tags=["platform"])
 
 
+# ---------------- 能力检测 ----------------
+@router.get("/capabilities")
+def capabilities() -> dict:
+    """检测 Docker 是否可用：可用则解锁"可执行运维"模式。"""
+    docker_ok = False
+    try:
+        import docker
+
+        docker_ok = bool(docker.from_env().ping())
+    except Exception:  # noqa: BLE001 —— 没装/没启动 Docker 都只是降级
+        docker_ok = False
+    return {
+        "docker": docker_ok,
+        "modes": ["diagnose"] + (["operate"] if docker_ok else []),
+    }
+
+
 # ---------------- 会话 ----------------
 @router.post("/sessions", response_model=Session)
 def create_session(req: CreateSessionRequest, request: Request) -> Session:
