@@ -37,12 +37,8 @@ class Settings(BaseSettings):
     # 需按实测校准（本项目无关句子基线约 0.34，相关案例 0.65+，故取 0.5）。
     retrieval_min_similarity: float = 0.5
 
-    # ---- 向量库（V4.0）：宿主端口 5434，避开本机可能占用的 5432/5433 ----
-    # connect_timeout：Docker 没启动时 5 秒内失败，而不是卡住整个脚本
-    pgvector_dsn: str = (
-        "host=127.0.0.1 port=5434 dbname=postgres user=postgres "
-        "password=test123 connect_timeout=5"
-    )
+    # ---- 嵌入式案例库（V5.2）：单文件 SQLite + sqlite-vec ----
+    cases_db_path: str = "artifacts/cases.db"
 
     # ---- 日志 ----
     log_level: str = "INFO"

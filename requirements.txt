@@ -14,8 +14,8 @@ python-multipart>=0.0.9   # FastAPI 文件上传（UploadFile）的硬依赖，�
 docker>=7.0
 langgraph>=1.0
 
-# V4.0 新增：向量库驱动（psycopg 3）
-psycopg[binary]>=3.1
+# V5.2 嵌入式向量库（无需 Docker）
+sqlite-vec>=0.1.9
 
 # V4.5 平台层：YAML 用例
 pyyaml>=6.0
