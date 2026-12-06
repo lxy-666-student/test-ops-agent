@@ -14,12 +14,14 @@
 
 设计要点：
 - finish 不等于成功：模型也可能"放弃并 finish"，必须区分；
-- 验证是代码做的事实核查（查容器真实状态），不是 LLM 自述；
+- 验证由调用方注入 `verify_fn`，图里不写死容器/测试逻辑；
+  V3 演示注入容器检查，平台路径注入"重跑用例"；
 - 沉淀用依赖注入（CaseWriter 可为 None），没有数据库时图依然能跑。
 """
 import json
+from dataclasses import dataclass
 from functools import partial
-from typing import NotRequired, TypedDict
+from typing import Callable, NotRequired, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from loguru import logger
@@ -31,11 +33,22 @@ from ..memory.autowrite import CaseWriter
 from ..memory.schemas import FailureCaseCreate
 from ..prompts import build_native_agent_prompt
 from .contracts import FinishPayload
-from .tools import container_is_running, registry
+from .tools import registry
 
 # 最多调用 agent 的次数（不是 LLM token 计数）；verify 失败不额外占用预算
 MAX_ITERATIONS = 6
 FINISH = "finish"
+
+
+@dataclass(frozen=True)
+class VerifyResult:
+    """验证结果契约：图只依赖 ok / summary()，不关心验证方式。"""
+
+    ok: bool
+    message: str
+
+    def summary(self) -> str:
+        return self.message
 
 _client: LLMClient | None = None
 
@@ -82,18 +95,6 @@ def _find_finish_call(messages: list) -> dict | None:
             if call["function"]["name"] == FINISH:
                 return call
     return None
-
-
-def _container_name(state: AgentState, payload: FinishPayload) -> str:
-    """定位要验证的容器：优先 finish 声明，其次历史工具调用，最后默认 mysql。"""
-    if payload.container_name:
-        return payload.container_name
-    for message in reversed(state["messages"]):
-        for call in message.get("tool_calls") or []:
-            name = _parse_args(call).get("container_name")
-            if name:
-                return name
-    return "mysql"
 
 
 # ---------------- 节点 ----------------
@@ -157,8 +158,8 @@ def node_tools(state: AgentState) -> dict:
     return {"messages": state["messages"] + tool_messages}
 
 
-def node_verify(state: AgentState) -> dict:
-    """事实核查：模型说成功不算数，代码查到的状态才算数。"""
+def node_verify(state: AgentState, verify_fn: Callable[[], VerifyResult]) -> dict:
+    """事实核查：模型说成功不算数，注入的验证器说了才算数。"""
     message = _last_assistant(state)
     calls = _tool_calls(message)
     responses = []
@@ -209,8 +210,9 @@ def node_verify(state: AgentState) -> dict:
             },
         }
 
-    container = _container_name(state, payload)
-    passed, evidence = container_is_running(container)
+    result = verify_fn()
+    passed = result.ok
+    evidence = result.summary()
     responses.append(
         {
             "role": "tool",
@@ -221,7 +223,7 @@ def node_verify(state: AgentState) -> dict:
     if passed:
         return {
             "messages": state["messages"] + responses,
-            "verification": {"passed": True, "evidence": evidence, "container": container},
+            "verification": {"passed": True, "evidence": evidence},
         }
 
     # 核查失败：把事实作为 tool 结果喂回，让模型继续处理
@@ -267,12 +269,19 @@ def node_persist(state: AgentState, case_writer: CaseWriter | None = None) -> di
     return {"persist_result": result}
 
 
-def build_graph(case_writer: CaseWriter | None = None):
-    """构建图。case_writer 为 None 时，图只自愈、不沉淀。"""
+def _no_verify() -> VerifyResult:
+    return VerifyResult(False, "未配置验证器，无法确认修复是否成功")
+
+
+def build_graph(
+    case_writer: CaseWriter | None = None,
+    verify_fn: Callable[[], VerifyResult] | None = None,
+):
+    """构建图。case_writer 为 None 时只自愈；verify_fn 决定如何验证。"""
     graph = StateGraph(AgentState)
     graph.add_node("agent", node_agent)
     graph.add_node("tools", node_tools)
-    graph.add_node("verify", node_verify)
+    graph.add_node("verify", partial(node_verify, verify_fn=verify_fn or _no_verify))
     graph.add_node("persist", partial(node_persist, case_writer=case_writer))
 
     graph.add_edge(START, "agent")

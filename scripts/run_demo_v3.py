@@ -24,7 +24,8 @@ from loguru import logger
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from src.test_ops_agent.agent.graph import build_graph, initial_state
+from src.test_ops_agent.agent.graph import VerifyResult, build_graph, initial_state
+from src.test_ops_agent.agent.tools import container_is_running
 from src.test_ops_agent.memory.autowrite import CaseWriter
 from src.test_ops_agent.memory.embedding import EmbeddingClient
 from src.test_ops_agent.memory.store import CaseStore
@@ -32,6 +33,12 @@ from src.test_ops_agent.memory.store import CaseStore
 CONTAINER_NAME = "mysql"
 IMAGE = "mysql:8.0"
 PROBLEM = "测试环境连接 MySQL 被拒绝，请排查修复"
+
+
+def verify_mysql() -> VerifyResult:
+    """V3 演示的验证器：查容器真实状态。图本身不依赖 Docker。"""
+    ok, evidence = container_is_running(CONTAINER_NAME)
+    return VerifyResult(ok=ok, message=evidence)
 
 
 def ensure_image(client) -> None:
@@ -119,7 +126,7 @@ def main() -> int:
 
     try:
         started = time.perf_counter()
-        graph = build_graph(case_writer=writer)
+        graph = build_graph(case_writer=writer, verify_fn=verify_mysql)
         result = graph.invoke(initial_state(PROBLEM))
         elapsed = time.perf_counter() - started
     finally:
