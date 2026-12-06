@@ -41,8 +41,3 @@ class RepairRunRequest(BaseModel):
     group_ids: list[str] = Field(default_factory=list)
     case_ids: list[str] = Field(default_factory=list)
     env_hint: str = ""
-
-
-class RunPytestRequest(BaseModel):
-    project_path: str
-    args: list[str] = Field(default_factory=list)

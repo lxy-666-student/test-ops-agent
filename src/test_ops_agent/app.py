@@ -19,7 +19,6 @@ from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 
-from .api.async_routes import router as async_router
 from .api.platform_routes import router as platform_router
 from .api.routes import router
 from .api.ws import router as ws_router
@@ -129,7 +128,6 @@ def create_app() -> FastAPI:
     # 路由注册顺序有讲究：API 路由在前，静态文件挂在 "/" 兜底
     app.include_router(router)
     app.include_router(platform_router)
-    app.include_router(async_router)
     app.include_router(ws_router)
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     return app
