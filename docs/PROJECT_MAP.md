@@ -212,17 +212,58 @@ RunResult → 按 error_type 分组 → 规则评估 fixability
 
 ---
 
+## 核心流程 8：服务端异步 / 部署 / 可观测（V5）
+
+**Celery 模式**：
+
+```
+POST /async/runs 或 /async/repairs
+  → Celery task（Redis broker）
+  → worker 执行 run_cases / repair_run
+  → result backend（Redis）
+GET /async/tasks/{id} → PENDING/STARTED/SUCCESS/FAILURE
+```
+
+**部署**：
+
+```
+docker compose up
+  → redis + pgvector + mysql + app + worker
+  → app 监听 8123；worker 执行 Celery 任务
+```
+
+**可观测**：
+
+- `/ws/logs`：WebSocket 推送 `logs/app_*.log` 新增内容；
+- `git_log`：GitPython 读取最近提交，用于失败归因；
+- `LANGSMITH_TRACING=true`：追踪 `llm_chat` 与 `repair_graph`（默认关闭）。
+
+| 文件 | 作用 |
+|---|---|
+| `tasks/celery_app.py` | Celery + Redis 配置 |
+| `tasks/repair_tasks.py` | `run_cases` / `repair_run` 任务 |
+| `api/async_routes.py` | `/async/*` 接口 |
+| `api/ws.py` | `/ws/logs` 实时日志 |
+| `platform/tracing.py` | 可选 LangSmith 包装 |
+| `Dockerfile` / `docker-compose.yml` | 容器化部署 |
+| `docs/CELERY.md` / `docs/TRACING.md` | 运行说明 |
+
+---
+
 ## 文件地图（按层）
 
 | 层 | 目录/文件 |
 |---|---|
 | 入口 | `app.py`、`analyze.py`、`scripts/desktop_launcher.py` |
-| API | `api/routes.py`、`api/parser.py`、`api/schemas.py`、`api/platform_routes.py`、`api/platform_schemas.py` |
+| API | `api/routes.py`、`api/parser.py`、`api/schemas.py`、`api/platform_routes.py`、`api/platform_schemas.py`、`api/async_routes.py`、`api/ws.py` |
+| 任务 | `platform/task_manager.py`（本地）、`tasks/celery_app.py` + `tasks/repair_tasks.py`（Celery） |
+| 部署 | `Dockerfile`、`docker-compose.yml`、`docs/CELERY.md` |
+| 可观测 | `platform/tracing.py`、`docs/TRACING.md` |
 | Agent | `agent/tool_registry.py`、`tools.py`、`code_tools.py`、`contracts.py`、`agentaction.py`、`graph.py`、`reactloop.py` |
 | 记忆 | `memory/embedding.py`、`store.py`、`retriever.py`、`ingest.py`、`autowrite.py`、`schemas.py` |
 | 平台 | `platform/model.py`、`case_loader.py`、`executor.py`、`result.py`、`runner.py`、`assessment.py`、`repair_service.py`、`repair_graph.py`、`repair_models.py`、`message_codec.py`、`agent_runner.py` |
 | 会话/任务 | `platform/session_*.py`、`context_builder.py`、`run_store.py`、`task_manager.py` |
-| 存储 | SQLite：`artifacts/sessions.db`、`tasks.db`、`runs.db`；向量：pgvector（`artifacts` 外） |
+| 存储 | SQLite：`artifacts/sessions.db`、`tasks.db`、`runs.db`；向量：pgvector；Celery：Redis |
 | 脚本 | `scripts/run_demo_v*.py`、`run_cases_v4.py`、`run_repair_v4.py`、`run_code_repair_v4.py`、`embed_demo_v4.py`、`eval_retrieval_v4.py` 等 |
 | 测试 | `tests/test_parser.py`、`test_code_tools.py`、`test_session_store.py`、`test_run_store.py`、`test_task_manager.py` |
 | 文档 | `README.md`、`docs/adr/ADR-000~010`、`docs/PACKAGING.md` |
@@ -253,7 +294,8 @@ RunResult → 按 error_type 分组 → 规则评估 fixability
 4. `platform/session_service.py` + `context_builder.py` —— 会话记忆/上下文预算
 5. `platform/repair_graph.py` —— Agent 闭环/验证/沉淀
 6. `agent/code_tools.py` —— 沙箱/工具
-7. `config.py` —— 配置/frozen 路径
+7. `tasks/celery_app.py` + `api/async_routes.py` —— 服务端异步
+8. `config.py` —— 配置/frozen 路径
 
 ---
 

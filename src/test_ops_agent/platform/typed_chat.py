@@ -11,12 +11,14 @@
 from ..llm import LLMClient
 from .message_codec import from_openai, to_openai_messages
 from .repair_models import AgentMessage, AssistantReply
+from .tracing import traceable
 
 
 class TypedChatClient:
     def __init__(self, client: LLMClient) -> None:
         self._client = client
 
+    @traceable("llm_chat", run_type="llm")
     def chat(self, messages: list[AgentMessage], tools: list[dict]) -> AssistantReply:
         """发送一轮对话，返回契约对象。"""
         raw = self._client.chat_with_tools(to_openai_messages(messages), tools)

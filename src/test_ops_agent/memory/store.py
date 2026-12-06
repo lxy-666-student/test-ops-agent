@@ -174,8 +174,6 @@ class CaseStore:
 
     def existing_signatures(self) -> set[str]:
         """返回库里已有案例的归一化 error_signature 集合（去重用）。"""
-        # TODO-1: SELECT error_signature FROM failure_cases
-        # 返回 {self._normalize(row["error_signature"]) for row in rows}
         with self._conn.cursor() as cur:
             cur.execute("SELECT error_signature FROM failure_cases")
             rows = cur.fetchall()

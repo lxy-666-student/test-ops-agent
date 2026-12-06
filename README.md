@@ -28,7 +28,9 @@
 | V4.5 | 测试平台与修复闭环 | ✅ 已完成 | YAML 用例执行器 + 修复服务 | 修复验证 1/1 |
 | V4.6 | 代码修复 | ✅ 已完成 | 沙箱代码工具 + 测试验证 | 代码修复 1/1 |
 | V4.7 | 会话与上下文管理 | ✅ 已完成 | SQLite 会话 + 上下文裁剪 | 1 轮会话持久化 |
-| V4.8 / V5 | 平台 API + 本地异步 | ✅ 已完成 | TaskManager + API + 本地 UI + 打包 | 异步修复 1/1 |
+| V4.8 | 平台 API + 本地异步 | ✅ 已完成 | TaskManager + API + 本地 UI + 打包 | 异步修复 1/1 |
+| V5.0 | 服务端异步 | ✅ 已完成 | Celery + Redis + `/async/*` API | 任务注册/eager 成功 |
+| V5.1 | 部署与可观测 | ✅ 已完成 | Docker/Compose + WebSocket + GitPython + LangSmith | 容器化/实时日志 |
 
 ### V2.0 子任务
 
@@ -87,7 +89,7 @@
 - [x] SessionService：一轮 = 构建上下文 → 修复图 → 追加会话
 - [x] 代码修复支持 `--session-id` / `--message` 多轮追问
 
-### V4.8 / V5 子任务
+### V4.8 子任务
 
 - [x] RunStore：run_id → 完整用例/环境/结果（SQLite）
 - [x] 本地 TaskManager：线程池 + 任务状态（pending/running/succeeded/failed）
@@ -95,6 +97,22 @@
 - [x] 本地 UI：多会话、发送修复、任务轮询（platform.html）
 - [x] 桌面启动器 + PyInstaller 打包脚本
 - [x] 实测：异步修复任务 succeeded / repaired，代码修复 1 passed
+
+### V5.0 子任务
+
+- [x] Celery + Redis 任务（`run_cases` / `repair_run`）
+- [x] `/async/runs`、`/async/repairs`、`/async/tasks/{id}`
+- [x] 本地 TaskManager 保留为 exe 默认，Celery 作为服务端模式
+- [x] `docs/CELERY.md`（Windows `--pool=solo`）
+
+### V5.1 子任务
+
+- [x] Dockerfile + docker-compose（redis/pgvector/mysql/app/worker）
+- [x] `/health/db` 支持容器内 `DB_HEALTH_HOST`
+- [x] WebSocket `/ws/logs` 实时日志
+- [x] GitPython `git_log` 归因工具
+- [x] 可选 LangSmith 追踪（`LANGSMITH_TRACING=true`）
+- [x] ADR-011、CELERY/TRACING 文档
 
 ## 量化指标
 
@@ -210,14 +228,36 @@ docker stop mysql
 
 打包说明见 [docs/PACKAGING.md](docs/PACKAGING.md)。
 
+### V5.0（Celery + Docker 服务端模式）
+
+```bash
+# 一键起完整环境（redis + pgvector + mysql + app + worker）
+cp .env.example .env        # 填入 LLM_API_KEY
+docker compose up -d --build
+
+# 异步接口
+# POST /async/runs、POST /async/repairs、GET /async/tasks/{id}
+# 详见 docs/CELERY.md
+
+# 本地只起 Redis + worker（不使用 compose）
+docker run -d --name redis -p 6379:6379 redis:7-alpine
+.venv/Scripts/celery -A src.test_ops_agent.tasks.celery_app.celery_app worker --loglevel=info --pool=solo
+
+# 实时日志：ws://127.0.0.1:8123/ws/logs
+# LangSmith：见 docs/TRACING.md
+```
+
 ## 目录结构
 
 ```
 test-ops-agent/
 ├── src/test_ops_agent/         # 核心包
 │   ├── app.py                  #   FastAPI 应用工厂 + lifespan + 请求日志中间件
-│   ├── api/                    #   V2.0 HTTP 接口层
-│   │   ├── routes.py           #     /diagnose /health 路由
+│   ├── api/                    #   HTTP 接口层
+│   │   ├── routes.py           #     /diagnose /health /health/db
+│   │   ├── platform_routes.py  #     会话/运行/修复/任务
+│   │   ├── async_routes.py     #     Celery /async/* 接口
+│   │   ├── ws.py               #     WebSocket /ws/logs
 │   │   ├── schemas.py          #     接口数据契约（与领域模型分离）
 │   │   └── parser.py           #     JUnit XML 解析器
 │   ├── static/index.html       #   原生前端（零框架）
@@ -259,7 +299,11 @@ test-ops-agent/
 │       ├── context_builder.py  #     摘要 + 事实 + 最近 N 轮（按预算裁剪）
 │       ├── session_service.py  #     多轮会话与修复图编排
 │       ├── run_store.py        #     run_id → 用例/环境/结果（SQLite）
-│       └── task_manager.py     #     本地异步任务（线程池 + SQLite 状态）
+│       ├── task_manager.py     #     本地异步任务（线程池 + SQLite 状态）
+│       └── tracing.py          #     可选 LangSmith 追踪（默认关闭）
+│   └── tasks/                  #   V5 Celery 任务
+│       ├── celery_app.py       #     Celery + Redis 配置
+│       └── repair_tasks.py     #     run_cases / repair_run
 ├── data/cases/                 #   故障案例源文件（每条一个 JSON）
 ├── scripts/
 │   ├── run_demo_v1.py          #   V1.0 一键演示
@@ -281,6 +325,10 @@ test-ops-agent/
 │   ├── fixtures/               #   测试夹具（示例 JUnit XML）
 │   └── fault_injection/        #   故障注入演示套件（故意挂，演示时手动跑）
 ├── docs/adr/                   #   架构决策记录
+├── docs/CELERY.md              #   V5 Celery 服务端模式
+├── docs/TRACING.md             #   LangSmith 可观测性
+├── Dockerfile                  #   容器镜像
+├── docker-compose.yml          #   redis/pgvector/mysql/app/worker
 ├── pytest.ini                  #   pytest 配置（norecursedirs 隔离故障注入）
 ├── requirements.txt
 └── .env.example                #   环境变量模板（.env 不进 git）
@@ -308,6 +356,7 @@ test-ops-agent/
 | [ADR-008](docs/adr/ADR-008-V4.6代码修复工具与沙箱.md) | V4.6：代码工具、工作区沙箱、白名单构建、注入式工具注册表 |
 | [ADR-009](docs/adr/ADR-009-V4.7会话管理与上下文构建.md) | V4.7：会话分层、SQLite 持久化、上下文预算裁剪 |
 | [ADR-010](docs/adr/ADR-010-V4.8平台API本地异步与桌面打包.md) | V4.8：平台 API、本地 TaskManager、本地 UI、PyInstaller 打包 |
+| [ADR-011](docs/adr/ADR-011-V5.0Celery部署与可观测性.md) | V5：Celery 服务端模式、Docker 部署、WebSocket、GitPython、LangSmith |
 
 ## 常见问题
 
@@ -334,4 +383,5 @@ test-ops-agent/
 
 - ✅ **V3.0**：手写 ReAct 循环 + LangGraph 重构 + Docker 自愈工具（MTTR 12.6s）
 - **V4.0**：pgvector + RAG 记忆 + 自动案例沉淀（架构设计）
-- **V5.0**：Celery + Redis 异步调度 + LangFuse 可观测性（高并发工程化）
+- ✅ **V5.0**：Celery + Redis 服务端模式 + Docker 部署 + WebSocket 实时日志（高并发工程化）
+- ✅ **V5.1**：GitPython 提交归因 + 可选 LangSmith 追踪

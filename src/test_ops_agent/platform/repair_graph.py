@@ -38,6 +38,7 @@ from .repair_models import (
     UserQuestion,
 )
 from .result import RunResult
+from .tracing import traceable
 from .typed_chat import TypedChatClient
 
 # 最多调用 agent 的次数（不是 LLM token 计数）；verify 失败不额外占用预算
@@ -275,6 +276,7 @@ def build_repair_graph(
     return graph.compile()
 
 
+@traceable("repair_graph", run_type="chain")
 def run_repair_graph(
     question: str,
     verify_fn: VerifyFn,
