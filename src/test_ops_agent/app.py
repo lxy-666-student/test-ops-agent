@@ -22,6 +22,7 @@ from loguru import logger
 from .api.async_routes import router as async_router
 from .api.platform_routes import router as platform_router
 from .api.routes import router
+from .api.ws import router as ws_router
 from .config import PROJECT_ROOT, get_settings
 from .llm import LLMClient
 from .logging_config import setup_logging
@@ -129,6 +130,7 @@ def create_app() -> FastAPI:
     app.include_router(router)
     app.include_router(platform_router)
     app.include_router(async_router)
+    app.include_router(ws_router)
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
     return app
 
