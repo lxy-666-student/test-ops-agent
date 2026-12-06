@@ -36,9 +36,10 @@ def health_db() -> dict:
     这是"真实依赖"的探针：MySQL 容器停掉时返回 503，
     用于验证 Agent 的自动修复闭环。
     """
-    port = get_settings().db_health_port
+    settings = get_settings()
+    host, port = settings.db_health_host, settings.db_health_port
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=1):
+        with socket.create_connection((host, port), timeout=1):
             return {"status": "ok", "dependency": "mysql", "port": port}
     except OSError as exc:
         raise HTTPException(status_code=503, detail=f"MySQL 不可达({port}): {exc}") from exc

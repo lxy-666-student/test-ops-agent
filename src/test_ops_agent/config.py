@@ -55,8 +55,13 @@ class Settings(BaseSettings):
     # ---- 接口（V2.0）：文件上传上限，防止异常/恶意文件进入解析 ----
     max_upload_bytes: int = 5_000_000
 
-    # ---- 依赖健康检查（V4.5）：MySQL 容器映射到宿主机的端口 ----
+    # ---- 依赖健康检查（V4.5）：MySQL 容器映射到宿主机的地址/端口 ----
+    db_health_host: str = "127.0.0.1"
     db_health_port: int = 3307
+
+    # ---- Celery（V5 服务端模式）：本地 exe 默认不用 ----
+    celery_broker_url: str = "redis://127.0.0.1:6379/0"
+    celery_result_backend: str = "redis://127.0.0.1:6379/1"
 
     model_config = SettingsConfigDict(
         env_file=PROJECT_ROOT / ".env",  # 固定读项目根目录的 .env，与启动目录无关
