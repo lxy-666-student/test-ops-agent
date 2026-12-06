@@ -1,6 +1,6 @@
 """V4.0 检索评测：Hit@1 / Hit@3 / MRR + 阈值对比。
 
-用法（项目根目录，需 pgvector 运行中）：
+用法（项目根目录，使用嵌入式案例库 artifacts/cases.db）：
     python scripts/eval_retrieval_v4.py
 
 设计说明（为什么这样造评测集）：

@@ -1,8 +1,7 @@
-"""V4.0 冒烟测试：建表 → 插入案例 → 相似度检索。
+"""V5.2 冒烟测试：嵌入式案例库（sqlite-vec）建表 → 插入 → 检索。
 
-用法（项目根目录，需先启动 pgvector 容器）：
-    docker run -d --name pgvector -e POSTGRES_PASSWORD=test123 -p 5434:5432 pgvector/pgvector:pg16
-    python scripts/pgvector_smoke_v4.py
+用法（项目根目录，无需 Docker）：
+    python scripts/case_store_smoke_v4.py
 
 验收标准：查询"容器好像停了"时，top1 必须是"MySQL 容器停止运行"那条案例。
 """

@@ -3,7 +3,7 @@
 设计要点（面试可讲）：
 - /diagnose 是同步端点（def 而非 async def）：LLM 调用是阻塞 I/O，
   FastAPI 会自动把同步端点丢进**线程池**执行，事件循环不会被卡死。
-  真正的并发/异步调度交给 V5.0 的 Celery 任务队列——现在不做过早优化。
+  真正的长任务调度交给平台层的本地 TaskManager（V5 本地 exe 不引入 Celery）。
 - 错误统一走 HTTPException：客户端拿到的始终是 {"detail": "..."} 结构，
   **错误响应也要有契约**。
 """

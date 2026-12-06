@@ -24,13 +24,13 @@
 | V1.0 | 日志分析 CLI | ✅ 已完成 | analyze 命令行工具 | 诊断耗时 ~5s |
 | V2.0 | FastAPI 诊断服务 | ✅ 已完成 | /diagnose 接口 + 原生前端 | 端到端 ~4.8s |
 | V3.0 | 有行动力的 Agent | ✅ 已完成 | 手写 ReAct + LangGraph 重构 + Docker 工具 | MTTR 12.6s |
-| V4.0 | 长期记忆 RAG | ✅ 已完成 | Embedding + pgvector + 自动沉淀 | Hit@1 90% / MRR 0.95 |
+| V4.0 | 长期记忆 RAG | ✅ 已完成 | Embedding + 案例库（V5.2 迁移 sqlite-vec） | Hit@1 90% / MRR 0.95 |
 | V4.5 | 测试平台与修复闭环 | ✅ 已完成 | YAML 用例执行器 + 修复服务 | 修复验证 1/1 |
 | V4.6 | 代码修复 | ✅ 已完成 | 沙箱代码工具 + 测试验证 | 代码修复 1/1 |
 | V4.7 | 会话与上下文管理 | ✅ 已完成 | SQLite 会话 + 上下文裁剪 | 1 轮会话持久化 |
 | V4.8 | 平台 API + 本地异步 | ✅ 已完成 | TaskManager + API + 本地 UI + 打包 | 异步修复 1/1 |
-| V5.0 | 服务端异步 | ✅ 已完成 | Celery + Redis + `/async/*` API | 任务注册/eager 成功 |
-| V5.1 | 部署与可观测 | ✅ 已完成 | Docker/Compose + WebSocket + GitPython + LangSmith | 容器化/实时日志 |
+| V5.2 | 嵌入式案例库 | ✅ 已完成 | sqlite-vec（单文件，无 Docker） | 24 tests |
+| V5.3 | 桌面 UI | ✅ 已完成 | PySide6 原生窗口 + Docker 能力检测 | offscreen 验证 |
 
 ### V2.0 子任务
 
@@ -53,7 +53,7 @@
 ### V4.0 子任务
 
 - [x] EmbeddingClient：批量分批 + 维度自检 + 选择性重试（text-embedding-v3，1024 维）
-- [x] pgvector 环境 + 案例表（HNSW 索引，余弦距离检索，只召回成功案例）
+- [x] 嵌入式案例库（sqlite-vec，余弦距离检索，只召回成功案例）
 - [x] 案例入库管线：Pydantic 校验 → 归一化去重 → 批量向量化 → 单事务入库
 - [x] 幂等验证：连续两次运行 3 入库/2 跳过 → 0 入库/5 跳过；坏文件不影响整批
 - [x] V4-U5：检索结果注入诊断 Prompt（相似度下限过滤 + 记忆不可用时优雅降级）
@@ -98,21 +98,16 @@
 - [x] 桌面启动器 + PyInstaller 打包脚本
 - [x] 实测：异步修复任务 succeeded / repaired，代码修复 1 passed
 
-### V5.0 子任务
+### V5.2 / V5.3 子任务
 
-- [x] Celery + Redis 任务（`run_cases` / `repair_run`）
-- [x] `/async/runs`、`/async/repairs`、`/async/tasks/{id}`
-- [x] 本地 TaskManager 保留为 exe 默认，Celery 作为服务端模式
-- [x] `docs/CELERY.md`（Windows `--pool=solo`）
-
-### V5.1 子任务
-
-- [x] Dockerfile + docker-compose（redis/pgvector/mysql/app/worker）
-- [x] `/health/db` 支持容器内 `DB_HEALTH_HOST`
-- [x] WebSocket `/ws/logs` 实时日志
-- [x] GitPython `git_log` 归因工具
-- [x] 可选 LangSmith 追踪（`LANGSMITH_TRACING=true`）
-- [x] ADR-011、CELERY/TRACING 文档
+- [x] CaseStore 迁移 sqlite-vec（元数据表 + vec0，余弦距离）
+- [x] 配置改为 `CASES_DB_PATH`，移除 psycopg/pgvector
+- [x] 嵌入式案例库测试（插入/检索/成功过滤）
+- [x] PySide6 桌面窗口（会话列表、发送修复、任务轮询）
+- [x] `/capabilities` Docker 检测；不可用时降级为只读诊断
+- [x] `desktop_launcher` 改原生窗口，`requirements-ui.txt` 管理 PySide6
+- [x] 保留 GitPython `git_log`、WebSocket `/ws/logs`、可选 LangSmith
+- [x] ADR-011/012 与 TRACING 文档
 
 ## 量化指标
 
@@ -172,12 +167,11 @@ cp .env.example .env          # 填入 LLM_API_KEY
 ### V4.0（长期记忆）
 
 ```bash
-# 前置：Docker 启动 pgvector（宿主端口 5434）
-docker run -d --name pgvector -e POSTGRES_PASSWORD=test123 -p 5434:5432 pgvector/pgvector:pg16
+# 无需 Docker：案例库自动使用 artifacts/cases.db（sqlite-vec）
 
-# 相似度实验 / 向量库冒烟 / 案例批量入库（幂等）
+# 相似度实验 / 案例库冒烟 / 案例批量入库（幂等）
 .venv/Scripts/python scripts/embed_demo_v4.py
-.venv/Scripts/python scripts/pgvector_smoke_v4.py
+.venv/Scripts/python scripts/case_store_smoke_v4.py
 .venv/Scripts/python scripts/ingest_cases_v4.py
 
 # 对照实验：带记忆 vs 不带记忆的诊断质量
@@ -216,32 +210,30 @@ docker stop mysql
 ### V4.8（平台 API / 本地 UI / 打包）
 
 ```bash
-# 启动本地平台（自动打开浏览器）
+# 启动桌面窗口（需先安装 requirements-ui.txt）
 .venv/Scripts/python scripts/desktop_launcher.py
-# 或手动启动：uvicorn src.test_ops_agent.app:app --port 8123
-# 页面：http://127.0.0.1:8123/platform.html
+
+# 调试用浏览器入口：
+.venv/Scripts/python -m uvicorn src.test_ops_agent.app:app --port 8123
+# http://127.0.0.1:8123/platform.html
 # API 文档：http://127.0.0.1:8123/docs
 
-# 打包 exe（需要 pip install pyinstaller）
+# 打包 exe（需要 pip install pyinstaller + requirements-ui.txt）
 .venv/Scripts/python scripts/build_exe.py
 ```
 
 打包说明见 [docs/PACKAGING.md](docs/PACKAGING.md)。
 
-### V5.0（Celery + Docker 服务端模式）
+### V5.2 / V5.3（嵌入式案例库 + PySide6 桌面窗口）
 
 ```bash
-# 一键起完整环境（redis + pgvector + mysql + app + worker）
-cp .env.example .env        # 填入 LLM_API_KEY
-docker compose up -d --build
+# 安装桌面依赖并启动原生窗口（后台自动启动 127.0.0.1:8123）
+.venv/Scripts/pip install -r requirements-ui.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+.venv/Scripts/python scripts/desktop_launcher.py
 
-# 异步接口
-# POST /async/runs、POST /async/repairs、GET /async/tasks/{id}
-# 详见 docs/CELERY.md
-
-# 本地只起 Redis + worker（不使用 compose）
-docker run -d --name redis -p 6379:6379 redis:7-alpine
-.venv/Scripts/celery -A src.test_ops_agent.tasks.celery_app.celery_app worker --loglevel=info --pool=solo
+# 调试用浏览器入口仍保留：
+.venv/Scripts/python -m uvicorn src.test_ops_agent.app:app --port 8123
+# http://127.0.0.1:8123/platform.html
 
 # 实时日志：ws://127.0.0.1:8123/ws/logs
 # LangSmith：见 docs/TRACING.md
@@ -255,12 +247,12 @@ test-ops-agent/
 │   ├── app.py                  #   FastAPI 应用工厂 + lifespan + 请求日志中间件
 │   ├── api/                    #   HTTP 接口层
 │   │   ├── routes.py           #     /diagnose /health /health/db
-│   │   ├── platform_routes.py  #     会话/运行/修复/任务
-│   │   ├── async_routes.py     #     Celery /async/* 接口
+│   │   ├── platform_routes.py  #     会话/运行/修复/任务/能力检测
 │   │   ├── ws.py               #     WebSocket /ws/logs
 │   │   ├── schemas.py          #     接口数据契约（与领域模型分离）
 │   │   └── parser.py           #     JUnit XML 解析器
-│   ├── static/index.html       #   原生前端（零框架）
+│   ├── static/                 #   调试用浏览器页面（index / platform）
+│   ├── ui/desktop.py           #   PySide6 桌面窗口（主界面）
 │   ├── config.py               #   Pydantic Settings：.env 配置管理
 │   ├── models.py               #   领域模型：DiagnosisResult
 │   ├── prompts.py              #   Prompt 模板（当代码管理）
@@ -276,12 +268,12 @@ test-ops-agent/
 │   │   ├── reactloop.py        #     手写 ReAct 循环（V3.1，理解本质用）
 │   │   └── graph.py            #     原生 Function Calling：agent→tools/verify→persist
 │   ├── memory/                 #   V4.0 长期记忆层
-│       ├── schemas.py          #     案例数据契约（FailureCaseCreate/Hit）
-│       ├── embedding.py        #     EmbeddingClient（text-embedding-v3）
-│       ├── store.py            #     CaseStore（pgvector 读写 + 余弦距离检索）
-│       ├── retriever.py        #     检索 + 格式化 + 优雅降级
-│       ├── ingest.py           #     入库管线（校验 → 去重 → 向量化 → 入库）
-│       └── autowrite.py        #     自动沉淀（精确 + 语义双去重）
+│   │   ├── schemas.py          #     案例数据契约（FailureCaseCreate/Hit）
+│   │   ├── embedding.py        #     EmbeddingClient（text-embedding-v3）
+│   │   ├── store.py            #     CaseStore（sqlite-vec 嵌入式检索）
+│   │   ├── retriever.py        #     检索 + 格式化 + 优雅降级
+│   │   ├── ingest.py           #     入库管线（校验 → 去重 → 向量化 → 入库）
+│   │   └── autowrite.py        #     自动沉淀（精确 + 语义双去重）
 │   └── platform/               #   V4.5 测试平台层
 │       ├── model.py            #     YAML 用例契约
 │       ├── case_loader.py      #     加载 + {{var}} 替换
@@ -301,36 +293,31 @@ test-ops-agent/
 │       ├── run_store.py        #     run_id → 用例/环境/结果（SQLite）
 │       ├── task_manager.py     #     本地异步任务（线程池 + SQLite 状态）
 │       └── tracing.py          #     可选 LangSmith 追踪（默认关闭）
-│   └── tasks/                  #   V5 Celery 任务
-│       ├── celery_app.py       #     Celery + Redis 配置
-│       └── repair_tasks.py     #     run_cases / repair_run
 ├── data/cases/                 #   故障案例源文件（每条一个 JSON）
 ├── scripts/
 │   ├── run_demo_v1.py          #   V1.0 一键演示
 │   ├── run_demo_v2.py          #   V2.0 一键演示（五幕剧）
 │   ├── run_demo_v3.py          #   V3.0 五幕剧自愈演示（故障注入 + MTTR）
 │   ├── embed_demo_v4.py        #   V4.0 相似度矩阵实验
-│   ├── pgvector_smoke_v4.py    #   V4.0 向量库冒烟测试
+│   ├── case_store_smoke_v4.py  #   V5.2 嵌入式案例库冒烟
 │   ├── ingest_cases_v4.py      #   V4.0 案例批量入库（幂等）
 │   ├── rag_diagnose_v4.py      #   V4.0 带记忆/不带记忆对照实验
 │   ├── eval_retrieval_v4.py    #   V4.0 检索评测（Hit@1/Hit@3/MRR）
 │   ├── run_cases_v4.py         #   V4.5 执行 YAML 用例
 │   ├── run_repair_v4.py        #   V4.5 修复闭环演示
 │   ├── run_code_repair_v4.py   #   V4.6 代码修复闭环演示
-│   ├── desktop_launcher.py     #   本地启动器（自动打开浏览器）
+│   ├── desktop_launcher.py     #   本地启动器（PySide6 窗口）
 │   ├── build_exe.py            #   PyInstaller 打包脚本
 │   └── clean_v1.py             #   一键重置（只删可再生产物）
 ├── tests/
 │   ├── test_parser.py          #   单元测试（必须全绿）
 │   ├── fixtures/               #   测试夹具（示例 JUnit XML）
 │   └── fault_injection/        #   故障注入演示套件（故意挂，演示时手动跑）
-├── docs/adr/                   #   架构决策记录
-├── docs/CELERY.md              #   V5 Celery 服务端模式
+├── docs/adr/                   #   架构决策记录（ADR-000~012）
 ├── docs/TRACING.md             #   LangSmith 可观测性
-├── Dockerfile                  #   容器镜像
-├── docker-compose.yml          #   redis/pgvector/mysql/app/worker
 ├── pytest.ini                  #   pytest 配置（norecursedirs 隔离故障注入）
 ├── requirements.txt
+├── requirements-ui.txt         #   PySide6（桌面 UI 可选依赖）
 └── .env.example                #   环境变量模板（.env 不进 git）
 ```
 
@@ -356,7 +343,8 @@ test-ops-agent/
 | [ADR-008](docs/adr/ADR-008-V4.6代码修复工具与沙箱.md) | V4.6：代码工具、工作区沙箱、白名单构建、注入式工具注册表 |
 | [ADR-009](docs/adr/ADR-009-V4.7会话管理与上下文构建.md) | V4.7：会话分层、SQLite 持久化、上下文预算裁剪 |
 | [ADR-010](docs/adr/ADR-010-V4.8平台API本地异步与桌面打包.md) | V4.8：平台 API、本地 TaskManager、本地 UI、PyInstaller 打包 |
-| [ADR-011](docs/adr/ADR-011-V5.0Celery部署与可观测性.md) | V5：Celery 服务端模式、Docker 部署、WebSocket、GitPython、LangSmith |
+| [ADR-011](docs/adr/ADR-011-V5.0本地exe架构与可观测性.md) | V5：本地 exe 架构、PySide6、Docker 仅检测、可观测性 |
+| [ADR-012](docs/adr/ADR-012-V5.2向量库迁移sqlite-vec.md) | V5.2：向量库从 pgvector 迁移到 sqlite-vec |
 
 ## 常见问题
 
@@ -373,7 +361,8 @@ test-ops-agent/
 | 启动报 `python-multipart` 相关错误 | FastAPI 文件上传硬依赖漏装 | `pip install python-multipart` |
 | 端口 8123 被占用 | 别的程序占了 | 换端口：`--port 8124`（演示脚本同步改 PORT 常量） |
 | V3 演示报"端口 3306 被占用" | 本机装有本地 MySQL 服务 | 脚本已映射到宿主 3307，无需处理 |
-| V4 报 `ConnectionTimeout` | Docker Desktop 未启动，或 pgvector 容器未运行 | 启动 Docker Desktop 后 `docker start pgvector`；DSN 已设 `connect_timeout=5` 快速失败 |
+| 桌面窗口启动失败 | 未安装 PySide6 | `pip install -r requirements-ui.txt` |
+| `/capabilities` 显示只读诊断 | Docker 未安装/未启动 | 安装 Docker Desktop 后重启；不影响代码修复与诊断 |
 
 ## 踩坑实录（V2.0 E2E 发现并修复）
 
@@ -382,6 +371,6 @@ test-ops-agent/
 ## Roadmap
 
 - ✅ **V3.0**：手写 ReAct 循环 + LangGraph 重构 + Docker 自愈工具（MTTR 12.6s）
-- **V4.0**：pgvector + RAG 记忆 + 自动案例沉淀（架构设计）
-- ✅ **V5.0**：Celery + Redis 服务端模式 + Docker 部署 + WebSocket 实时日志（高并发工程化）
-- ✅ **V5.1**：GitPython 提交归因 + 可选 LangSmith 追踪
+- ✅ **V4.0**：RAG 记忆 + 自动案例沉淀
+- ✅ **V5.2**：sqlite-vec 嵌入式案例库（无 Docker）+ PySide6 桌面窗口
+- ✅ **V5.3**：GitPython 提交归因 + WebSocket 实时日志 + 可选 LangSmith 追踪

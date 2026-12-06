@@ -14,7 +14,7 @@ V2 FastAPI 诊断服务
    ↓ 复用诊断能力 + 新增工具/图
 V3 环境自愈 Agent（手写 ReAct → LangGraph）
    ↓ 复用 Agent + 新增向量记忆
-V4 长期记忆 RAG（pgvector）
+V4 长期记忆 RAG（V5.2 迁移 sqlite-vec）
    ↓ 复用记忆 + 新增用例执行/修复编排
 V4.5 测试平台 + 修复闭环
    ↓ 新增代码工具
@@ -87,7 +87,7 @@ pytest → error.log / JUnit XML
 **离线索引**：
 
 ```
-data/cases/*.json → Pydantic 校验 → 精确去重 → 批量 Embedding → pgvector
+data/cases/*.json → Pydantic 校验 → 精确去重 → 批量 Embedding → sqlite-vec（artifacts/cases.db）
 ```
 
 **在线检索**：
@@ -100,12 +100,12 @@ data/cases/*.json → Pydantic 校验 → 精确去重 → 批量 Embedding → 
 |---|---|
 | `memory/schemas.py` | 案例契约（Create/Hit） |
 | `memory/embedding.py` | text-embedding-v3 客户端（批量/重试/维度自检） |
-| `memory/store.py` | pgvector 读写、HNSW、余弦距离 |
+| `memory/store.py` | sqlite-vec 读写、余弦距离、成功案例过滤 |
 | `memory/retriever.py` | 检索 + 格式化 + 优雅降级 |
 | `memory/ingest.py` | 幂等入库管线 |
 | `memory/autowrite.py` | 自动沉淀（精确 + 语义双去重） |
 | `scripts/embed_demo_v4.py` | 相似度矩阵实验 |
-| `scripts/pgvector_smoke_v4.py` | 向量库冒烟 |
+| `scripts/case_store_smoke_v4.py` | 嵌入式案例库冒烟 |
 | `scripts/ingest_cases_v4.py` | 批量入库 |
 | `scripts/rag_diagnose_v4.py` | 带/不带记忆对照实验 |
 | `scripts/eval_retrieval_v4.py` | Hit@1 / Hit@3 / MRR |
@@ -187,7 +187,7 @@ RunResult → 按 error_type 分组 → 规则评估 fixability
 ## 核心流程 7：会话 / API / 异步 / UI（V4.7-V4.8）
 
 ```
-浏览器 UI
+PySide6 桌面窗口（调试用浏览器页面仍保留）
   → FastAPI /sessions /runs /repairs /tasks
   → SessionService + ContextBuilder
   → RepairGraph
@@ -212,25 +212,25 @@ RunResult → 按 error_type 分组 → 规则评估 fixability
 
 ---
 
-## 核心流程 8：服务端异步 / 部署 / 可观测（V5）
+## 核心流程 8：本地 exe / 可观测（V5）
 
-**Celery 模式**：
-
-```
-POST /async/runs 或 /async/repairs
-  → Celery task（Redis broker）
-  → worker 执行 run_cases / repair_run
-  → result backend（Redis）
-GET /async/tasks/{id} → PENDING/STARTED/SUCCESS/FAILURE
-```
-
-**部署**：
+**启动**：
 
 ```
-docker compose up
-  → redis + pgvector + mysql + app + worker
-  → app 监听 8123；worker 执行 Celery 任务
+PySide6 桌面窗口
+  → 后台线程启动 uvicorn（127.0.0.1:8123）
+  → UI 调 /sessions、/sessions/{id}/code-repair、/tasks/{id}
 ```
+
+**两种模式**：
+
+```
+GET /capabilities
+  ├─ Docker 可用 → 诊断 + 可执行运维
+  └─ Docker 不可用 → 只读诊断（提示安装 Docker Desktop）
+```
+
+**任务**：本地 TaskManager（线程池 + SQLite），不引入 Celery/Redis。
 
 **可观测**：
 
@@ -240,13 +240,12 @@ docker compose up
 
 | 文件 | 作用 |
 |---|---|
-| `tasks/celery_app.py` | Celery + Redis 配置 |
-| `tasks/repair_tasks.py` | `run_cases` / `repair_run` 任务 |
-| `api/async_routes.py` | `/async/*` 接口 |
+| `ui/desktop.py` | PySide6 桌面窗口（会话/修复/轮询/模式提示） |
+| `api/platform_routes.py` | 会话、运行、修复、任务、`/capabilities` |
+| `platform/task_manager.py` | 本地异步任务（线程池 + SQLite） |
 | `api/ws.py` | `/ws/logs` 实时日志 |
 | `platform/tracing.py` | 可选 LangSmith 包装 |
-| `Dockerfile` / `docker-compose.yml` | 容器化部署 |
-| `docs/CELERY.md` / `docs/TRACING.md` | 运行说明 |
+| `docs/TRACING.md` | 可观测性说明 |
 
 ---
 
@@ -255,15 +254,15 @@ docker compose up
 | 层 | 目录/文件 |
 |---|---|
 | 入口 | `app.py`、`analyze.py`、`scripts/desktop_launcher.py` |
-| API | `api/routes.py`、`api/parser.py`、`api/schemas.py`、`api/platform_routes.py`、`api/platform_schemas.py`、`api/async_routes.py`、`api/ws.py` |
-| 任务 | `platform/task_manager.py`（本地）、`tasks/celery_app.py` + `tasks/repair_tasks.py`（Celery） |
-| 部署 | `Dockerfile`、`docker-compose.yml`、`docs/CELERY.md` |
+| API | `api/routes.py`、`api/parser.py`、`api/schemas.py`、`api/platform_routes.py`、`api/platform_schemas.py`、`api/ws.py` |
+| UI | `ui/desktop.py`、`static/platform.html`（调试用） |
+| 任务 | `platform/task_manager.py`（本地线程池 + SQLite） |
 | 可观测 | `platform/tracing.py`、`docs/TRACING.md` |
 | Agent | `agent/tool_registry.py`、`tools.py`、`code_tools.py`、`contracts.py`、`agentaction.py`、`graph.py`、`reactloop.py` |
 | 记忆 | `memory/embedding.py`、`store.py`、`retriever.py`、`ingest.py`、`autowrite.py`、`schemas.py` |
 | 平台 | `platform/model.py`、`case_loader.py`、`executor.py`、`result.py`、`runner.py`、`assessment.py`、`repair_service.py`、`repair_graph.py`、`repair_models.py`、`message_codec.py`、`agent_runner.py` |
 | 会话/任务 | `platform/session_*.py`、`context_builder.py`、`run_store.py`、`task_manager.py` |
-| 存储 | SQLite：`artifacts/sessions.db`、`tasks.db`、`runs.db`；向量：pgvector；Celery：Redis |
+| 存储 | SQLite：`artifacts/sessions.db`、`tasks.db`、`runs.db`、`cases.db`（sqlite-vec） |
 | 脚本 | `scripts/run_demo_v*.py`、`run_cases_v4.py`、`run_repair_v4.py`、`run_code_repair_v4.py`、`embed_demo_v4.py`、`eval_retrieval_v4.py` 等 |
 | 测试 | `tests/test_parser.py`、`test_code_tools.py`、`test_session_store.py`、`test_run_store.py`、`test_task_manager.py` |
 | 文档 | `README.md`、`docs/adr/ADR-000~010`、`docs/PACKAGING.md` |
@@ -294,7 +293,7 @@ docker compose up
 4. `platform/session_service.py` + `context_builder.py` —— 会话记忆/上下文预算
 5. `platform/repair_graph.py` —— Agent 闭环/验证/沉淀
 6. `agent/code_tools.py` —— 沙箱/工具
-7. `tasks/celery_app.py` + `api/async_routes.py` —— 服务端异步
+7. `ui/desktop.py` + `api/platform_routes.py` —— 桌面 UI 与 API
 8. `config.py` —— 配置/frozen 路径
 
 ---

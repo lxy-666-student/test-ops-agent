@@ -1,6 +1,6 @@
 """V4.0 对照实验：带记忆 vs 不带记忆的诊断质量。
 
-用法（项目根目录，需 pgvector 运行中）：
+用法（项目根目录，使用嵌入式案例库 artifacts/cases.db）：
     python scripts/rag_diagnose_v4.py
 
 同一段报错日志跑两次诊断：
