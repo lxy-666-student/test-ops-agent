@@ -29,6 +29,7 @@ Linux/macOS 可以去掉 `--pool=solo`。
 |---|---|---|
 | POST | `/async/runs` | 提交“运行 YAML 用例”任务 |
 | POST | `/async/repairs` | 提交“修复 run 的失败组”任务 |
+| POST | `/async/pytest` | 在指定项目里异步运行 pytest 套件 |
 | GET | `/async/tasks/{id}` | 查询 Celery 任务状态与结果 |
 
 示例：

@@ -7,6 +7,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from ..agent.code_tools import run_test_command
 from ..config import PROJECT_ROOT, get_settings
 from ..memory.autowrite import CaseWriter
 from ..memory.embedding import EmbeddingClient
@@ -57,6 +58,23 @@ def run_cases_task(cases_path: str, base_url: str | None = None) -> dict:
         return {"run_id": run_id, "result": run.model_dump(mode="json")}
     finally:
         _close(resources)
+
+
+@celery_app.task(name="test_ops.run_pytest")
+def run_pytest_task(project_path: str, args: list[str] | None = None) -> dict:
+    """在指定项目里异步运行 pytest（原始 V5 要求的 pytest 套件任务）。
+
+    安全说明：project_path 由调用方给出，只应在可信项目上使用。
+    """
+    project = Path(project_path).resolve()
+    if not project.is_dir():
+        raise ValueError(f"项目目录不存在: {project}")
+    result = run_test_command("pytest", args, project)
+    return {
+        "ok": result.ok,
+        "return_code": result.return_code,
+        "output": result.output,
+    }
 
 
 @celery_app.task(name="test_ops.repair_run")

@@ -7,8 +7,13 @@ from celery.result import AsyncResult
 from fastapi import APIRouter
 
 from ..tasks.celery_app import celery_app
-from ..tasks.repair_tasks import repair_run_task, run_cases_task
-from .platform_schemas import RepairRunRequest, RunCasesRequest, TaskResponse
+from ..tasks.repair_tasks import repair_run_task, run_cases_task, run_pytest_task
+from .platform_schemas import (
+    RepairRunRequest,
+    RunCasesRequest,
+    RunPytestRequest,
+    TaskResponse,
+)
 
 router = APIRouter(prefix="/async", tags=["async"])
 
@@ -27,6 +32,12 @@ def async_repair(req: RepairRunRequest) -> TaskResponse:
         req.case_ids or None,
         req.env_hint,
     )
+    return TaskResponse(task_id=task.id)
+
+
+@router.post("/pytest", response_model=TaskResponse)
+def async_pytest(req: RunPytestRequest) -> TaskResponse:
+    task = run_pytest_task.delay(req.project_path, req.args)
     return TaskResponse(task_id=task.id)
 
 
