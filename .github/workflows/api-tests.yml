@@ -1,0 +1,50 @@
+name: API Tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  api-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout ops
+        uses: actions/checkout@v4
+
+      - name: Checkout api-test-project
+        uses: actions/checkout@v4
+        with:
+          repository: lxy-666-student/api-test-project
+          path: api-tests
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install -r api-tests/requirements.txt
+
+      - name: Start service and run API tests
+        run: |
+          LLM_API_KEY=dummy nohup python -m uvicorn src.test_ops_agent.app:app --port 8123 > uvicorn.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8123/health > /dev/null; then break; fi
+            sleep 1
+          done
+          cd api-tests
+          mkdir -p reports
+          pytest --html=reports/report.html --self-contained-html
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-test-report-ops
+          path: |
+            api-tests/reports/report.html
+            uvicorn.log
